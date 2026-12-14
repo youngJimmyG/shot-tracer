@@ -15,6 +15,7 @@ FWD_SECONDS = 1.5       # how far after the last detection to look for the rim
 
 
 STALL = 0.35           # a step under this share of the flight's speed = caught by the net
+LOST_GAP = 0.2         # s: after a gap this long, whatever the tracker finds isn't this ball
 
 
 def cut_at_net(flight_points, after: list[Observation]) -> list[Observation]:
@@ -32,6 +33,8 @@ def cut_at_net(flight_points, after: list[Observation]) -> list[Observation]:
         dt = o.t - last[0]
         if dt <= 0:
             continue
+        if dt > LOST_GAP:              # the ball was lost (in the net, behind something): stop there
+            break
         kept.append(o)
         if np.hypot(o.x - last[1], o.y - last[2]) / dt < STALL * flight_speed:
             break
@@ -167,14 +170,44 @@ RIM_AGREE = 0.03       # share of the frame: shot ends this close together = the
 RIM_PASS = 0.02        # a longer tracer that passes this close to that rim spot gets cut there
 
 
+JOIN_ARC = 0.03        # a lost tracer must end this close to a full shot's arc to follow it
+
+
+def _carry_to(p: ShotPath, guides: list[ShotPath]) -> ShotPath | None:
+    """Carry a tracer that lost the ball on to the rim along the arc of a shot from the same
+    spot that made it all the way: join that arc where the lost tracer ended, ease the small
+    offset out by the rim, and keep the lost tracer's own timing."""
+    import dataclasses
+    from .path import PathPoint
+    end = p.points[-1]
+    best = None
+    for g in guides:
+        top = min(range(len(g.points)), key=lambda i: g.points[i].y)
+        for i in range(top, len(g.points) - 1):
+            d = float(np.hypot(g.points[i].x - end.x, g.points[i].y - end.y))
+            if best is None or d < best[0]:
+                best = (d, g, i)
+    if best is None or best[0] > JOIN_ARC:
+        return None
+    _, g, i = best
+    dx, dy, dt = end.x - g.points[i].x, end.y - g.points[i].y, end.t - g.points[i].t
+    rest = g.points[i + 1:]
+    n = len(rest)
+    extra = [PathPoint(q.t + dt, q.x + dx * (1 - (k + 1) / n), q.y + dy * (1 - (k + 1) / n), "fitted")
+             for k, q in enumerate(rest)]
+    return dataclasses.replace(p, points=p.points + extra, end_t=extra[-1].t)
+
+
 def snap_to_rim(paths: list[ShotPath]) -> list[ShotPath]:
     """With the camera still, every shot ends at the same rim. When at least two tracers end
     at the same spot, a tracer that runs on past that spot (the detector kept seeing the ball
     after it dropped through) is cut where it passes it on the way down."""
     import dataclasses
-    ends = [p.points[-1] for p in paths if p.points]
-    rim = None
-    best = 1
+    from .stats import reaches_rim
+    # tracers that reached the rim say where it is; tracers that lost the ball just past the
+    # top don't count (they'd all stop at the same wrong spot)
+    ends = [p.points[-1] for p in paths if reaches_rim(p)]
+    rim, best = None, 0
     for e in ends:
         near = [f for f in ends if np.hypot(f.x - e.x, f.y - e.y) <= RIM_AGREE]
         if len(near) > best:
@@ -182,8 +215,16 @@ def snap_to_rim(paths: list[ShotPath]) -> list[ShotPath]:
             rim = (float(np.median([f.x for f in near])), float(np.median([f.y for f in near])))
     if rim is None:
         return paths
+    guides = [p for p in paths if reaches_rim(p)
+              and np.hypot(p.points[-1].x - rim[0], p.points[-1].y - rim[1]) <= RIM_AGREE]
     out = []
     for p in paths:
+        if p.points and not reaches_rim(p):          # lost the ball early: carry it on to the rim
+            out.append(_carry_to(p, guides) or p)
+            continue
+        if best < 2:                                 # cutting a tracer needs two shots to agree
+            out.append(p)
+            continue
         if not p.points or np.hypot(p.points[-1].x - rim[0], p.points[-1].y - rim[1]) <= RIM_AGREE:
             out.append(p)
             continue

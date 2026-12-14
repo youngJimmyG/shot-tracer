@@ -157,6 +157,20 @@ def moving_boxes(frames, rim: PathPoint, ball_w: float, size: tuple[int, int]) -
     return out
 
 
+RIM_DROP = 0.9             # a tracer that reached the rim has dropped from the top at least this share of the rise
+
+
+def reaches_rim(path: ShotPath) -> bool:
+    """Whether the tracer got down to the rim: the rim is far down the arc, so the ball has
+    dropped from the top at least about as far as it rose. A tracer that lost the ball just
+    past the top hasn't."""
+    if len(path.points) < 2:
+        return False
+    top = min(q.y for q in path.points)
+    rise = path.points[0].y - top
+    return path.points[-1].y - top >= RIM_DROP * max(rise, 0.0)
+
+
 def _sane(name: str, value):
     if value is None:
         return None
@@ -171,7 +185,8 @@ def measure(path: ShotPath, boxes, ankles: AnkleTrack | None, after, size: tuple
     W, _ = size
     in_flight = [bx for bx in boxes if release_t - 1e-6 <= bx[0] <= rim_t + 1e-6]
     widths = [bx[3] for bx in in_flight[-6:]]
-    if path.points and widths:
+    at_rim = reaches_rim(path)
+    if path.points and widths and at_rim:
         w = float(np.median(widths))
         seen = list(after or []) + (moving_boxes(frames, path.points[-1], w, size) if frames else [])
         st.result = bucket_or_miss(path.points[-1], seen, w, size)
@@ -198,7 +213,8 @@ def measure(path: ShotPath, boxes, ankles: AnkleTrack | None, after, size: tuple
     # distance: how far the ball travelled over the floor from release to rim (the fit pins
     # this down well), plus the ball leaving just in front of the body
     d = rim_c - fl.position(release_t)
-    st.distance_ft = _sane("distance_ft", np.linalg.norm(d - (d @ up) * up) + LEAD_FT)
+    if at_rim:                                       # otherwise we don't know where the rim is
+        st.distance_ft = _sane("distance_ft", np.linalg.norm(d - (d @ up) * up) + LEAD_FT)
     rise = ankle_rise(ankles)
     if rise is not None:
         # the shooter is right under the ball at release, so the ball's distance from the

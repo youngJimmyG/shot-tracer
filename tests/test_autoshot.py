@@ -200,3 +200,50 @@ def test_shot_that_never_reaches_the_rim_spot_is_left_alone():
     a, c = _arc_path(2.0), _arc_path(13.0)
     other = _arc_path(7.0, rim=(0.8, 0.6), overshoot=0.3)
     assert snap_to_rim([a, other, c])[1] is other
+
+
+def test_tracer_stops_where_the_ball_was_lost_not_where_something_else_turns_up():
+    # lost at the rim; 0.45 s later the tracker finds something orange far below
+    from shottracer.autoshot import cut_at_net
+    from shottracer.track import Observation
+    flight = [(3.0 + k / 24, 0.42 - 0.005 * k, 0.40 + 0.017 * k, 0.03) for k in range(6)]
+    after = [Observation(3.25, 0.393, 0.502), Observation(3.70, 0.482, 0.709)]   # 3.25: still flying
+    assert [o.t for o in cut_at_net(flight, after)] == [3.25]
+
+
+def test_tracers_lost_just_past_the_top_are_not_taken_for_the_rim():
+    # shots 2 and 3 lost the ball soon after the top of the arc, at the same spot; shot 1 went
+    # all the way to the rim. The early spot must not count as the rim.
+    from shottracer.autoshot import snap_to_rim
+    from shottracer.path import ShotPath
+    full = _arc_path(2.0)
+    def lost(t0):
+        p = _arc_path(t0)
+        keep = [q for q in p.points if q.t <= t0 + 0.75]
+        return ShotPath(keep[0].t, keep[-1].t, keep)
+    a, b, c = full, lost(7.0), lost(13.0)
+    out = snap_to_rim([a, b, c])
+    assert out[0] is a
+
+
+def test_tracer_lost_early_is_carried_on_to_the_rim_along_its_arc():
+    from shottracer.autoshot import snap_to_rim
+    from shottracer.path import ShotPath
+    full = _arc_path(2.0)
+    p = _arc_path(7.0)
+    keep = [q for q in p.points if q.t <= 7.75]
+    lost = ShotPath(keep[0].t, keep[-1].t, keep)
+    out = snap_to_rim([full, lost])
+    e = out[1].points[-1]
+    assert abs(e.x - 0.375) < 0.005 and abs(e.y - 0.51) < 0.005
+    assert abs(out[1].end_t - 8.2) < 0.05 and all(q.source == "fitted" for q in out[1].points[len(keep):])
+
+
+def test_lost_tracer_whose_arc_misses_the_rim_is_left_alone():
+    from shottracer.autoshot import snap_to_rim
+    from shottracer.path import ShotPath
+    full = _arc_path(2.0)
+    p = _arc_path(7.0, rim=(0.75, 0.4))
+    keep = [q for q in p.points if q.t <= 7.75]
+    lost = ShotPath(keep[0].t, keep[-1].t, keep)
+    assert snap_to_rim([full, lost])[1] is lost
