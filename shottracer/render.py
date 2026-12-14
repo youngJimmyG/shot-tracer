@@ -49,6 +49,28 @@ def _color_args(info: ClipInfo) -> list[str]:
     return args
 
 
+MP4_AUDIO = {"aac", "alac", "mp3", "ac3", "eac3"}
+
+
+def audio_args(path: str) -> list[str]:
+    """Copy the audio tracks an MP4 can hold. If there are none, convert the first one ffmpeg
+    can read to AAC. Tracks it can't read (iPhone spatial audio, 'apac') are left out."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
+                          "stream=index,codec_name", "-of", "json", path],
+                         capture_output=True, text=True).stdout
+    streams = json.loads(out or "{}").get("streams", [])
+    ok = [s["index"] for s in streams if s.get("codec_name") in MP4_AUDIO]
+    if ok:
+        args = []
+        for i in ok:
+            args += ["-map", f"0:{i}"]
+        return args + ["-c:a", "copy"]
+    readable = [s["index"] for s in streams if s.get("codec_name") not in (None, "unknown", "none")]
+    if readable:
+        return ["-map", f"0:{readable[0]}", "-c:a", "aac", "-b:a", "192k"]
+    return []
+
+
 def _write_png(img_rgba_premul: np.ndarray, file: str) -> None:
     a = img_rgba_premul[..., 3:4].astype(np.float32)
     rgb = img_rgba_premul[..., :3].astype(np.float32)
@@ -100,7 +122,7 @@ def export(info: ClipInfo, path: ShotPath, out_file: str,
         fc = f"{ov};[0:v][ov]overlay=format={main_fmt}:eof_action=repeat:shortest=0[v]"
         cmd = ["ffmpeg", "-v", "error", "-y", "-nostats", "-progress", "pipe:1",
                "-i", info.path, "-f", "concat", "-safe", "0", "-i", lst,
-               "-filter_complex", fc, "-map", "[v]", "-map", "0:a?", "-c:a", "copy",
+               "-filter_complex", fc, "-map", "[v]", *audio_args(info.path),
                "-fps_mode", "passthrough", "-map_metadata", "0"]   # keeps the recording date for Photos
         cmd += _encoder_args(info, ten_bit) + _color_args(info)
         cmd += ["-movflags", "+faststart", out_file]

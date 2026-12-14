@@ -72,3 +72,42 @@ def test_export_keeps_the_recording_date(tmp_path):
     tags = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format_tags",
                                       "-of", "json", out], capture_output=True, text=True).stdout)
     assert tags["format"]["tags"]["creation_time"].startswith("2026-11-02T18:04:05")
+
+
+def _audio_codecs(path):
+    import subprocess
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
+                          "stream=codec_name", "-of", "csv=p=0", path], capture_output=True, text=True).stdout
+    return out.split()
+
+
+def _clip_with_audio(tmp_path, *codecs):
+    import subprocess
+    from make_synthetic import make_clip
+    src = tmp_path / "v.mov"
+    make_clip(str(src), duration=1.0)
+    out = tmp_path / "va.mov"
+    cmd = ["ffmpeg", "-v", "error", "-i", str(src)]
+    for _ in codecs:
+        cmd += ["-f", "lavfi", "-i", "sine=d=1"]
+    cmd += ["-map", "0:v"]
+    for i, c in enumerate(codecs):
+        cmd += ["-map", f"{i + 1}:a", f"-c:a:{i}", c]
+    cmd += ["-c:v", "copy", "-shortest", str(out)]
+    subprocess.run(cmd, check=True)
+    return str(out)
+
+
+def test_audio_mp4_cannot_hold_is_skipped_not_fatal(tmp_path):
+    # iPhone 16 clips carry an extra spatial-audio track (APAC) next to the AAC one
+    from shottracer.path import ShotPath
+    src = _clip_with_audio(tmp_path, "aac", "pcm_s16le")
+    out = export(probe(src), ShotPath(start_t=0, end_t=0, points=[]), str(tmp_path / "o.mp4"))
+    assert _audio_codecs(out) == ["aac"]
+
+
+def test_only_odd_audio_is_converted_to_aac(tmp_path):
+    from shottracer.path import ShotPath
+    src = _clip_with_audio(tmp_path, "pcm_s16le")
+    out = export(probe(src), ShotPath(start_t=0, end_t=0, points=[]), str(tmp_path / "o.mp4"))
+    assert _audio_codecs(out) == ["aac"]
