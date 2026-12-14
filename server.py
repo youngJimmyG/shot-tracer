@@ -1,4 +1,4 @@
-"""Shot Tracer web server: upload a clip, tap the ball, preview, export."""
+"""Shot Tracer web server: upload a clip, find the shots, preview, export."""
 import json
 import os
 import re
@@ -10,13 +10,15 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
-from shottracer.arc import fit_path
+from shottracer.autoshot import trace_shot
+from shottracer.ball_model import scan, yolo_model
 from shottracer.jobs import Jobs
-from shottracer.path import ClipShots, ShotEntry, load_path, path_from_dict, path_to_dict, save_path
+from shottracer.path import (ClipShots, ShotEntry, Style, clip_shots_from_dict, clip_shots_to_dict,
+                             load_clip_shots, save_clip_shots)
+from shottracer.shots import link_flights, pick_shots
 from shottracer.preview import make_preview
 from shottracer.probe import NotAVideo, probe
 from shottracer.render import export
-from shottracer.track import track
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("SHOTTRACER_DATA", ROOT / "uploads"))
@@ -75,51 +77,69 @@ def preview(cid: str):
     return FileResponse(_dir(cid) / "preview.mp4", media_type="video/mp4")
 
 
-@app.post("/api/clips/{cid}/track")
-async def do_track(cid: str, request: Request):
+_model = None
+
+
+def get_model():
+    """The ball detector, loaded once (tests replace this)."""
+    global _model
+    if _model is None:
+        _model = yolo_model()
+    return _model
+
+
+@app.post("/api/clips/{cid}/scan")
+def do_scan(cid: str):
     d = _dir(cid)
-    body = await request.json()
     info = probe(str(_source(d)))
-    obs = track(info, float(body["t"]), (float(body["x"]), float(body["y"])))
-    path = fit_path(obs, fps=info.avg_fps or 30)
-    if not path.points:
-        raise HTTPException(422, "Couldn't find a ball there. Scrub to the release and tap right on the ball.")
-    if (d / "path.json").exists():     # keep the style Michael already picked
-        path.style = load_path(d / "path.json").style
-    save_path(path, d / "path.json")
-    return path_to_dict(path)
+    model = get_model()
+
+    def run(progress):
+        frames = scan(info, model, progress=lambda f: progress(0.8 * f))
+        flights = pick_shots(link_flights(frames))
+        old = load_clip_shots(d / "shots.json").style if (d / "shots.json").exists() else Style()
+        entries = []
+        for i, fl in enumerate(flights):
+            p = trace_shot(info, fl)
+            if p.points:
+                entries.append(ShotEntry(p))
+            progress(0.8 + 0.2 * (i + 1) / max(1, len(flights)))
+        save_clip_shots(ClipShots(entries, old), d / "shots.json")
+    return {"job": jobs.submit(run)}
 
 
-@app.get("/api/clips/{cid}/path")
-def get_path(cid: str):
-    f = _dir(cid) / "path.json"
+@app.get("/api/clips/{cid}/shots")
+def get_shots(cid: str):
+    f = _dir(cid) / "shots.json"
     if not f.exists():
-        raise HTTPException(404, "no path yet")
-    return path_to_dict(load_path(f))
+        raise HTTPException(404, "not scanned yet")
+    return clip_shots_to_dict(load_clip_shots(f))
 
 
-@app.put("/api/clips/{cid}/path")
-async def put_path(cid: str, request: Request):
+@app.put("/api/clips/{cid}/shots")
+async def put_shots(cid: str, request: Request):
     d = _dir(cid)
     try:
-        path = path_from_dict(await request.json())
+        c = clip_shots_from_dict(await request.json())
     except (KeyError, TypeError, ValueError):
-        raise HTTPException(400, "bad path")
-    save_path(path, d / "path.json")
-    return path_to_dict(path)
+        raise HTTPException(400, "bad shots")
+    save_clip_shots(c, d / "shots.json")
+    return clip_shots_to_dict(c)
 
 
 @app.post("/api/clips/{cid}/export")
 def do_export(cid: str):
     d = _dir(cid)
-    if not (d / "path.json").exists():
-        raise HTTPException(409, "tap the ball first")
+    f = d / "shots.json"
+    clip = load_clip_shots(f) if f.exists() else None
+    if clip is None or not any(e.enabled for e in clip.shots):
+        raise HTTPException(409, "No shots to trace in this clip.")
     info = probe(str(_source(d)))
-    path = load_path(d / "path.json")
     (d / "export.mp4").unlink(missing_ok=True)
     tmp = d / "export.part.mp4"
+
     def run(progress):
-        export(info, ClipShots([ShotEntry(path)], path.style), str(tmp), progress)
+        export(info, clip, str(tmp), progress)
         tmp.replace(d / "export.mp4")
     return {"job": jobs.submit(run)}
 
