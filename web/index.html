@@ -31,12 +31,13 @@ h1 svg{position:absolute;left:-4px;top:-8px;width:120px;height:34px;pointer-even
 #empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;padding:24px;color:var(--muted)}
 #empty strong{font:700 30px/1.05 var(--display);color:var(--ink);max-width:14ch}
 #hint{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:rgba(20,25,32,.82);border:1px solid var(--line);padding:7px 12px;border-radius:999px;font-size:14px;white-space:nowrap;display:none}
-#stage.tapping #hint{display:block}
+
 .scrub{position:relative;margin:12px 16px 4px;height:28px}
 .scrub input[type=range]{position:absolute;inset:0;width:100%;margin:0;background:none;-webkit-appearance:none;appearance:none}
 .scrub input[type=range]::-webkit-slider-runnable-track{height:4px;background:var(--line);border-radius:2px}
 .scrub input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;margin-top:-9px;border-radius:50%;background:var(--ink);border:3px solid var(--base)}
-#shotband{position:absolute;top:12px;height:4px;background:var(--tracer);border-radius:2px;box-shadow:0 0 8px var(--tracer);pointer-events:none;display:none}
+.shotmark{position:absolute;top:12px;height:4px;background:var(--tracer);border-radius:2px;box-shadow:0 0 8px var(--tracer);pointer-events:none}
+.shotmark.off{background:var(--muted);box-shadow:none}
 .transport{display:flex;align-items:center;justify-content:space-between;padding:0 16px;color:var(--muted);font-variant-numeric:tabular-nums;font-size:14px}
 .transport .btns{display:flex;gap:8px}
 .icon{width:44px;height:38px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font:600 15px var(--body)}
@@ -62,6 +63,13 @@ button:focus-visible,.button:focus-visible,input:focus-visible{outline:3px solid
 .err{color:var(--danger)}
 [hidden]{display:none!important}
 @media (prefers-reduced-motion:reduce){.bar i{transition:none}}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{font:600 15px var(--body);padding:9px 14px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--ink)}
+.chip[aria-pressed=false]{color:var(--muted);text-decoration:line-through;background:transparent}
+.found{font:700 24px/1 var(--display);color:var(--ink);margin:0}
+.timing{display:grid;grid-template-columns:auto 1fr auto;gap:6px 10px;align-items:center;font-size:14px;color:var(--muted)}
+.timing input{width:100%;accent-color:var(--tracer)}
+.timing output{font-variant-numeric:tabular-nums;min-width:3.2em;text-align:right;color:var(--ink)}
 </style>
 </head>
 <body>
@@ -71,14 +79,13 @@ button:focus-visible,.button:focus-visible,input:focus-visible{outline:3px solid
 </header>
 
 <div id="stage">
-  <div id="empty"><strong>Pick a basketball clip to trace</strong><span>Vertical or horizontal, any length. One shot per clip.</span></div>
+  <div id="empty"><strong>Pick a basketball clip to trace</strong><span>The app finds the shots for you, up to five per clip.</span></div>
   <video id="video" playsinline preload="auto"></video>
   <canvas id="canvas"></canvas>
-  <div id="hint">Tap the ball at release</div>
 </div>
 
 <div id="player" hidden>
-  <div class="scrub"><div id="shotband"></div><input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Scrub through the clip"></div>
+  <div class="scrub"><div id="marks"></div><input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Scrub through the clip"></div>
   <div class="transport">
     <span id="time">0:00.00</span>
     <div class="btns">
@@ -90,27 +97,25 @@ button:focus-visible,.button:focus-visible,input:focus-visible{outline:3px solid
 </div>
 
 <div id="panel">
-  <!-- step: pick -->
   <section id="s-pick" class="row">
     <label class="button primary" for="file">Choose a clip</label>
     <input id="file" type="file" accept="video/*" hidden>
   </section>
 
-  <!-- step: uploading -->
-  <section id="s-upload" hidden>
-    <p id="uploadMsg">Uploading…</p>
-    <div class="bar"><i id="uploadBar"></i></div>
+  <section id="s-work" hidden>
+    <p id="workMsg">Uploading…</p>
+    <div class="bar"><i id="workBar"></i></div>
   </section>
 
-  <!-- step: tap -->
-  <section id="s-tap" hidden>
-    <p>Scrub to the moment the ball leaves your hands, then <b>tap the ball</b>.</p>
-    <p id="tapMsg" class="err" hidden></p>
-    <div class="row"><button class="quiet" id="newClip">Choose another clip</button></div>
+  <section id="s-none" hidden>
+    <p class="found">No shots found</p>
+    <p>Make sure the ball is visible in the air on its way to the rim.</p>
+    <div class="row"><button class="primary" id="noneNew">Choose another clip</button></div>
   </section>
 
-  <!-- step: edit -->
   <section id="s-edit" hidden>
+    <p class="found" id="foundMsg"></p>
+    <div class="chips" id="chips" role="group" aria-label="Shots to trace"></div>
     <div class="seg" role="group" aria-label="Tracer style">
       <button id="st-broadcast" aria-pressed="true">Broadcast</button>
       <button id="st-glow" aria-pressed="false">Glow</button>
@@ -122,17 +127,16 @@ button:focus-visible,.button:focus-visible,input:focus-visible{outline:3px solid
       <button class="swatch" data-c="#ffd23f" style="background:#ffd23f" aria-label="Yellow" aria-pressed="false"></button>
       <button class="swatch" data-c="#ff3b6b" style="background:#ff3b6b" aria-label="Pink" aria-pressed="false"></button>
     </div>
-    <div class="trim">
-      <label for="trimStart">Starts</label><input id="trimStart" type="range" min="0" max="1000" value="0">
-      <label for="trimEnd">Ends</label><input id="trimEnd" type="range" min="0" max="1000" value="1000">
+    <div class="timing">
+      <label for="hold">Stays</label><input id="hold" type="range" min="0" max="3" step="0.1" value="1"><output id="holdOut">1.0 s</output>
+      <label for="fade">Fades</label><input id="fade" type="range" min="0" max="3" step="0.1" value="1"><output id="fadeOut">1.0 s</output>
     </div>
     <div class="row">
-      <button class="quiet" id="retap">Tap again</button>
+      <button class="quiet" id="newClip">New clip</button>
       <button class="primary" id="export">Export video</button>
     </div>
   </section>
 
-  <!-- step: export -->
   <section id="s-export" hidden>
     <p id="exportMsg">Exporting at full quality…</p>
     <div class="bar"><i id="exportBar"></i></div>
@@ -147,43 +151,108 @@ button:focus-visible,.button:focus-visible,input:focus-visible{outline:3px solid
 <script>
 const $ = id => document.getElementById(id);
 const video = $("video"), canvas = $("canvas"), ctx = canvas.getContext("2d"), stage = $("stage");
-let clip = null, path = null, style = {name: "broadcast", color: "#ff6a1a", width: 0.008};
-let trimS = 0, trimE = 1;
+let clip = null, shots = null;   // shots: {version, style, shots: [{enabled, path}]}
 
 function show(step) {
-  for (const s of ["pick", "upload", "tap", "edit", "export"]) $("s-" + s).hidden = s !== step;
-  $("player").hidden = !clip || step === "upload";
-  stage.classList.toggle("tapping", step === "tap");
+  for (const s of ["pick", "work", "none", "edit", "export"]) $("s-" + s).hidden = s !== step;
+  $("player").hidden = !clip || step === "work" && !video.src;
 }
 const fmt = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, "0")}`;
 const fps = () => (clip && clip.info.avg_fps) || 30;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function work(msg, frac) { $("workMsg").textContent = msg; $("workMsg").classList.remove("err"); $("workBar").style.width = (frac * 100) + "%"; }
+function fail(msg) { $("workMsg").textContent = msg; $("workMsg").classList.add("err"); setTimeout(reset, 3500); }
 
-// ---------- upload ----------
+async function waitJob(job, onProgress) {
+  for (;;) {
+    await sleep(600);
+    const s = await (await fetch(`/api/jobs/${job}`)).json();
+    onProgress(s.progress || 0);
+    if (s.state === "done") return;
+    if (s.state === "error") throw new Error(s.error || "failed");
+  }
+}
+
+// ---------- upload, then find the shots ----------
 $("file").onchange = () => {
   const f = $("file").files[0]; if (!f) return;
-  show("upload"); $("uploadMsg").textContent = "Uploading…"; $("uploadMsg").classList.remove("err");
+  show("work"); work("Uploading…", 0);
   const xhr = new XMLHttpRequest(), fd = new FormData();
   fd.append("file", f);
-  xhr.upload.onprogress = e => { $("uploadBar").style.width = (e.loaded / e.total * 100) + "%";
-    if (e.loaded === e.total) $("uploadMsg").textContent = "Preparing a preview…"; };
+  xhr.upload.onprogress = e => { work(e.loaded === e.total ? "Preparing a preview…" : "Uploading…", e.loaded / e.total); };
   xhr.onload = () => {
-    if (xhr.status !== 200) { uploadError(xhr); return; }
-    clip = JSON.parse(xhr.responseText); path = null;
+    if (xhr.status !== 200) {
+      let msg = "Upload failed. Check the connection to the Mac and try again.";
+      try { if (JSON.parse(xhr.responseText).detail === "not a video") msg = "That file isn't a video. Choose a clip from your camera roll."; } catch {}
+      return fail(msg);
+    }
+    clip = JSON.parse(xhr.responseText);
     video.src = `/api/clips/${clip.id}/preview.mp4`;
-    $("empty").hidden = true; $("status").textContent = `${clip.info.width}×${clip.info.height} · ${Math.round(clip.info.avg_fps)}fps${clip.info.hdr ? " · HDR" : ""}`;
-    show("tap");
+    $("empty").hidden = true; $("player").hidden = false;
+    $("status").textContent = `${clip.info.width}×${clip.info.height} · ${Math.round(clip.info.avg_fps)}fps${clip.info.hdr ? " · HDR" : ""}`;
+    findShots();
   };
-  xhr.onerror = () => uploadError(xhr);
+  xhr.onerror = () => fail("Upload failed. Check the connection to the Mac and try again.");
   xhr.open("POST", "/api/clips"); xhr.send(fd);
 };
-function uploadError(xhr) {
-  let msg = "Upload failed. Check the connection to the Mac and try again.";
-  try { msg = JSON.parse(xhr.responseText).detail === "not a video" ? "That file isn't a video. Choose a clip from your camera roll." : msg; } catch {}
-  $("uploadMsg").textContent = msg; $("uploadMsg").classList.add("err");
-  setTimeout(() => show("pick"), 2500);
+
+async function findShots() {
+  work("Finding shots…", 0);
+  try {
+    const {job} = await (await fetch(`/api/clips/${clip.id}/scan`, {method: "POST"})).json();
+    await waitJob(job, p => work("Finding shots…", p));
+    shots = await (await fetch(`/api/clips/${clip.id}/shots`)).json();
+  } catch (e) { return fail("Couldn't scan this clip on the Mac. Try again; if it keeps failing, send Jimmy the clip."); }
+  if (!shots.shots.length) { show("none"); return; }
+  syncControls(); renderChips(); renderMarks(); show("edit");
+  video.currentTime = Math.max(0, shots.shots[0].path.start_t - 0.3); video.play();
 }
-$("newClip").onclick = $("again").onclick = () => { clip = null; path = null; video.removeAttribute("src"); video.load();
-  $("empty").hidden = false; $("status").textContent = ""; $("file").value = ""; $("shotband").style.display = "none"; show("pick"); };
+
+function reset() {
+  clip = null; shots = null; video.pause(); video.removeAttribute("src"); video.load();
+  $("empty").hidden = false; $("status").textContent = ""; $("file").value = ""; $("marks").innerHTML = ""; show("pick");
+}
+$("newClip").onclick = $("again").onclick = $("noneNew").onclick = reset;
+
+// ---------- shots, style, timing ----------
+function renderChips() {
+  const box = $("chips"); box.innerHTML = "";
+  const n = shots.shots.filter(s => s.enabled).length;
+  $("foundMsg").textContent = `Found ${shots.shots.length} shot${shots.shots.length === 1 ? "" : "s"}` + (n < shots.shots.length ? ` · tracing ${n}` : "");
+  shots.shots.forEach((s, i) => {
+    const b = document.createElement("button");
+    b.className = "chip"; b.setAttribute("aria-pressed", s.enabled);
+    b.textContent = `Shot ${i + 1} · ${fmt(s.path.start_t).replace(/\.\d+$/, "")}`;
+    b.setAttribute("aria-label", `Shot ${i + 1} at ${s.path.start_t.toFixed(1)} seconds, ${s.enabled ? "on" : "off"}`);
+    b.onclick = () => { s.enabled = !s.enabled; renderChips(); renderMarks(); video.pause(); video.currentTime = Math.max(0, s.path.start_t - 0.3); };
+    box.appendChild(b);
+  });
+  $("export").disabled = n === 0;
+}
+function renderMarks() {
+  const m = $("marks"); m.innerHTML = "";
+  if (!shots || !video.duration) return;
+  for (const s of shots.shots) {
+    const d = document.createElement("div"); d.className = "shotmark" + (s.enabled ? "" : " off");
+    d.style.left = (s.path.start_t / video.duration * 100) + "%";
+    d.style.width = Math.max(0.6, (s.path.end_t - s.path.start_t) / video.duration * 100) + "%";
+    m.appendChild(d);
+  }
+}
+video.onloadedmetadata = renderMarks;
+function syncControls() {
+  const st = shots.style;
+  $("st-broadcast").setAttribute("aria-pressed", st.name === "broadcast");
+  $("st-glow").setAttribute("aria-pressed", st.name === "glow");
+  document.querySelectorAll(".swatch").forEach(s => s.setAttribute("aria-pressed", s.dataset.c === st.color));
+  $("hold").value = st.hold; $("fade").value = st.fade;
+  $("holdOut").textContent = `${(+st.hold).toFixed(1)} s`; $("fadeOut").textContent = `${(+st.fade).toFixed(1)} s`;
+}
+$("st-broadcast").onclick = () => { shots.style.name = "broadcast"; syncControls(); };
+$("st-glow").onclick = () => { shots.style.name = "glow"; syncControls(); };
+document.querySelectorAll(".swatch").forEach(s => s.onclick = () => { shots.style.color = s.dataset.c; syncControls(); });
+$("hold").oninput = () => { shots.style.hold = +$("hold").value; syncControls(); };
+$("fade").oninput = () => { shots.style.fade = +$("fade").value; syncControls(); };
 
 // ---------- transport ----------
 $("play").onclick = () => video.paused ? video.play() : video.pause();
@@ -193,122 +262,76 @@ $("fwd").onclick = () => { video.pause(); video.currentTime = Math.min(video.dur
 $("scrub").oninput = () => { video.pause(); video.currentTime = $("scrub").value / 1000 * (video.duration || 0); };
 video.ontimeupdate = () => { if (video.duration) $("scrub").value = video.currentTime / video.duration * 1000; $("time").textContent = fmt(video.currentTime); };
 
-// ---------- geometry: where the picture sits inside the stage ----------
+// ---------- export ----------
+$("export").onclick = async () => {
+  show("export"); $("doneRow").hidden = true; $("saveTip").hidden = true; $("exportBar").style.width = "0";
+  $("exportMsg").textContent = "Exporting at full quality…"; $("exportMsg").classList.remove("err");
+  try {
+    await fetch(`/api/clips/${clip.id}/shots`, {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(shots)});
+    const r = await fetch(`/api/clips/${clip.id}/export`, {method: "POST"});
+    if (!r.ok) throw new Error((await r.json()).detail);
+    const {job} = await r.json();
+    await waitJob(job, p => $("exportBar").style.width = (p * 100) + "%");
+    $("exportBar").style.width = "100%";
+    $("exportMsg").textContent = "Your traced video is ready.";
+    $("download").href = `/api/clips/${clip.id}/export.mp4`; $("doneRow").hidden = false; $("saveTip").hidden = false;
+  } catch (err) {
+    $("exportMsg").textContent = "Export failed on the Mac. Try again; if it keeps failing, send Jimmy the clip.";
+    $("exportMsg").classList.add("err"); setTimeout(() => show("edit"), 3500);
+  }
+};
+
+// ---------- live preview (mirrors shottracer/draw.py) ----------
 function videoBox() {
   const r = stage.getBoundingClientRect(), vw = video.videoWidth || 1, vh = video.videoHeight || 1;
   const s = Math.min(r.width / vw, r.height / vh), w = vw * s, h = vh * s;
   return {x: (r.width - w) / 2, y: (r.height - h) / 2, w, h, rect: r};
 }
-
-// ---------- tap the ball ----------
-canvas.addEventListener("pointerup", async e => {
-  if ($("s-tap").hidden) return;
-  const b = videoBox(), px = e.clientX - b.rect.left - b.x, py = e.clientY - b.rect.top - b.y;
-  if (px < 0 || py < 0 || px > b.w || py > b.h) return;
-  video.pause();
-  const body = {t: video.currentTime, x: px / b.w, y: py / b.h};
-  $("tapMsg").hidden = true; $("status").textContent = "Tracking…"; tapMark = {x: body.x, y: body.y};
-  try {
-    const r = await fetch(`/api/clips/${clip.id}/track`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.detail || "Tracking failed.");
-    path = j; style = j.style; trimS = 0; trimE = 1; $("trimStart").value = 0; $("trimEnd").value = 1000;
-    syncStyleButtons(); showBand(); show("edit");
-    $("status").textContent = "Traced"; video.currentTime = path.start_t; video.play();
-  } catch (err) {
-    $("tapMsg").textContent = err.message; $("tapMsg").hidden = false; $("status").textContent = "";
-  } finally { tapMark = null; }
-});
-let tapMark = null;
-$("retap").onclick = () => { path = null; $("shotband").style.display = "none"; show("tap"); };
-
-// ---------- style + trim ----------
-function syncStyleButtons() {
-  $("st-broadcast").setAttribute("aria-pressed", style.name === "broadcast");
-  $("st-glow").setAttribute("aria-pressed", style.name === "glow");
-  document.querySelectorAll(".swatch").forEach(s => s.setAttribute("aria-pressed", s.dataset.c === style.color));
-}
-$("st-broadcast").onclick = () => { style.name = "broadcast"; syncStyleButtons(); };
-$("st-glow").onclick = () => { style.name = "glow"; syncStyleButtons(); };
-document.querySelectorAll(".swatch").forEach(s => s.onclick = () => { style.color = s.dataset.c; syncStyleButtons(); });
-function trimmed() {
-  if (!path) return null;
-  const a = path.start_t + (path.end_t - path.start_t) * trimS, b = path.start_t + (path.end_t - path.start_t) * trimE;
-  const pts = path.points.filter(p => p.t >= a - 1e-6 && p.t <= b + 1e-6);
-  return pts.length ? {...path, points: pts, start_t: pts[0].t, end_t: pts[pts.length - 1].t, style} : null;
-}
-$("trimStart").oninput = () => { trimS = Math.min($("trimStart").value / 1000, trimE - 0.02); const p = trimmed(); if (p) { video.pause(); video.currentTime = p.start_t; } showBand(); };
-$("trimEnd").oninput = () => { trimE = Math.max($("trimEnd").value / 1000, trimS + 0.02); const p = trimmed(); if (p) { video.pause(); video.currentTime = p.end_t; } showBand(); };
-function showBand() {
-  const p = trimmed(), band = $("shotband");
-  if (!p || !video.duration) { band.style.display = "none"; return; }
-  band.style.display = "block"; band.style.left = (p.start_t / video.duration * 100) + "%";
-  band.style.width = Math.max(0.5, (p.end_t - p.start_t) / video.duration * 100) + "%";
-}
-video.onloadedmetadata = showBand;
-
-// ---------- export ----------
-$("export").onclick = async () => {
-  const p = trimmed(); if (!p) return;
-  show("export"); $("doneRow").hidden = true; $("saveTip").hidden = true; $("exportBar").style.width = "0";
-  $("exportMsg").textContent = "Exporting at full quality…"; $("exportMsg").classList.remove("err");
-  try {
-    await fetch(`/api/clips/${clip.id}/path`, {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(p)});
-    const {job} = await (await fetch(`/api/clips/${clip.id}/export`, {method: "POST"})).json();
-    for (;;) {
-      await new Promise(r => setTimeout(r, 700));
-      const s = await (await fetch(`/api/jobs/${job}`)).json();
-      $("exportBar").style.width = (s.progress * 100) + "%";
-      if (s.state === "done") break;
-      if (s.state === "error") throw new Error("Export failed on the Mac. Try again; if it keeps failing, send Jimmy the clip.");
-    }
-    $("exportBar").style.width = "100%";
-    $("exportMsg").textContent = "Your traced video is ready.";
-    $("download").href = `/api/clips/${clip.id}/export.mp4`; $("doneRow").hidden = false; $("saveTip").hidden = false;
-  } catch (err) {
-    $("exportMsg").textContent = err.message; $("exportMsg").classList.add("err");
-    $("doneRow").hidden = true; setTimeout(() => show("edit"), 3000);
-  }
-};
-
-// ---------- live tracer preview (mirrors shottracer/draw.py) ----------
 function hexA(hex, a) { const h = hex.replace("#", ""); return `rgba(${parseInt(h.slice(0, 2), 16)},${parseInt(h.slice(2, 4), 16)},${parseInt(h.slice(4, 6), 16)},${a})`; }
 function visible(p, t) {
-  if (!p || !p.points.length || t < p.start_t) return [];
-  const pts = p.points, out = [];
-  let prev = null, next = null;
-  for (const q of pts) { if (q.t <= t) { out.push([q.x, q.y]); prev = q; } else { next = q; break; } }
+  if (!p.points.length || t < p.start_t) return [];
+  const out = []; let prev = null, next = null;
+  for (const q of p.points) { if (q.t <= t) { out.push([q.x, q.y]); prev = q; } else { next = q; break; } }
   if (prev && next) { const u = (t - prev.t) / (next.t - prev.t); out.push([prev.x + u * (next.x - prev.x), prev.y + u * (next.y - prev.y)]); }
   return out;
+}
+function opacity(p, st, t) {
+  const since = t - (p.end_t + st.hold);
+  if (since <= 0) return 1;
+  if (st.fade <= 0 || since >= st.fade) return 0;
+  return 1 - since / st.fade;
+}
+function drawShot(p, st, t, b) {
+  const op = opacity(p, st, t), poly = visible(p, t), n = poly.length;
+  if (n < 2 || op <= 0) return;
+  const lw = Math.max(1.5, st.width * b.w), X = q => b.x + q[0] * b.w, Y = q => b.y + q[1] * b.h;
+  const passes = [
+    {w: lw * (st.name === "glow" ? 6 : 3.2), c: st.color, a: st.name === "glow" ? .35 : .18, blur: lw * (st.name === "glow" ? 6 : 3)},
+    {w: lw, c: st.color, a: 1, blur: 0},
+    {w: lw * .35, c: "#ffffff", a: .8, blur: 0}];
+  const k = Math.max(1, Math.round((n - 1) * 0.4)), g0 = poly[0], g1 = poly[k];
+  ctx.lineCap = ctx.lineJoin = "round"; ctx.globalAlpha = op;
+  for (const ps of passes) {
+    const grad = ctx.createLinearGradient(X(g0), Y(g0), X(g1), Y(g1));
+    grad.addColorStop(0, hexA(ps.c, ps.a * 0.25)); grad.addColorStop(1, hexA(ps.c, ps.a));
+    ctx.shadowBlur = ps.blur; ctx.shadowColor = ps.c; ctx.strokeStyle = grad; ctx.lineWidth = ps.w;
+    ctx.beginPath(); ctx.moveTo(X(poly[0]), Y(poly[0]));
+    for (let i = 1; i < n; i++) ctx.lineTo(X(poly[i]), Y(poly[i]));
+    ctx.stroke();
+  }
+  ctx.shadowBlur = 0;
+  if (t < p.end_t) { ctx.fillStyle = "rgba(255,255,255,.9)"; ctx.beginPath(); ctx.arc(X(poly[n - 1]), Y(poly[n - 1]), lw * .9, 0, 7); ctx.fill(); }
+  ctx.globalAlpha = 1;
 }
 function draw() {
   const dpr = window.devicePixelRatio || 1, r = stage.getBoundingClientRect();
   const cw = Math.round(r.width * dpr), ch = Math.round(r.height * dpr);
   if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, r.width, r.height);
-  const b = videoBox(), p = trimmed();
-  if (tapMark) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(b.x + tapMark.x * b.w, b.y + tapMark.y * b.h, 16, 0, 7); ctx.stroke(); }
-  const poly = visible(p, video.currentTime);
-  if (poly.length > 1) {
-    const lw = Math.max(1.5, style.width * b.w), n = poly.length, X = q => b.x + q[0] * b.w, Y = q => b.y + q[1] * b.h;
-    ctx.lineCap = ctx.lineJoin = "round";
-    const passes = [
-      {w: lw * (style.name === "glow" ? 6 : 3.2), c: style.color, a: style.name === "glow" ? .35 : .18, blur: lw * (style.name === "glow" ? 6 : 3)},
-      {w: lw, c: style.color, a: 1, blur: 0},
-      {w: lw * .35, c: "#ffffff", a: .8, blur: 0}];
-    // one stroke per layer (no overlapping segments = no beading); the oldest 40% fades in
-    const k = Math.max(1, Math.round((n - 1) * 0.4)), g0 = poly[0], g1 = poly[k];
-    ctx.save(); ctx.beginPath(); ctx.rect(b.x, b.y, b.w, b.h); ctx.clip();   // stay inside the picture
-    for (const ps of passes) {
-      const grad = ctx.createLinearGradient(X(g0), Y(g0), X(g1), Y(g1));
-      grad.addColorStop(0, hexA(ps.c, ps.a * 0.25)); grad.addColorStop(1, hexA(ps.c, ps.a));
-      ctx.shadowBlur = ps.blur; ctx.shadowColor = ps.c; ctx.strokeStyle = grad; ctx.lineWidth = ps.w;
-      ctx.beginPath(); ctx.moveTo(X(poly[0]), Y(poly[0]));
-      for (let i = 1; i < n; i++) ctx.lineTo(X(poly[i]), Y(poly[i]));
-      ctx.stroke();
-    }
-    ctx.shadowBlur = 0; ctx.globalAlpha = 1;
-    if (video.currentTime < p.end_t) { ctx.fillStyle = "rgba(255,255,255,.9)"; ctx.beginPath(); ctx.arc(X(poly[n - 1]), Y(poly[n - 1]), lw * .9, 0, 7); ctx.fill(); }
+  if (shots && !$("s-edit").hidden || shots && !$("s-export").hidden) {
+    const b = videoBox();
+    ctx.save(); ctx.beginPath(); ctx.rect(b.x, b.y, b.w, b.h); ctx.clip();
+    for (const s of shots.shots) if (s.enabled) drawShot(s.path, shots.style, video.currentTime, b);
     ctx.restore();
   }
   requestAnimationFrame(draw);
