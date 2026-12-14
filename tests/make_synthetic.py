@@ -37,7 +37,7 @@ def _frame_times(path: str) -> list[float]:
 
 
 def make_clip(path, *, size=(360, 640), fps=30, duration=3.0, rotation=0,
-              hdr=False, vfr=False, distractors=0, gap=None) -> dict:
+              hdr=False, vfr=False, distractors=0, gap=None, wood=False, seams=False, pass_back=False, late_ball=False) -> dict:
     """Write an HEVC .mov. size is (width, height) in display orientation.
     rotation: degrees clockwise a player must turn the coded picture (0 or 90).
     Returns ground truth {"times", "xy", "last_pts"}."""
@@ -73,12 +73,29 @@ def make_clip(path, *, size=(360, 640), fps=30, duration=3.0, rotation=0,
         t = i / fps
         img = np.full((h, w, 3), (60, 50, 45), np.uint8)
         cv2.rectangle(img, (0, int(h * 0.85)), (w, h), (120, 125, 130), -1)  # floor (neutral, not orange)
+        if wood:  # warm brown band, same hue family as the ball, darker (like a wood ceiling)
+            cv2.rectangle(img, (0, int(h * 0.2)), (w, int(h * 0.45)), (40, 75, 130), -1)
+            for k in range(0, w, 14):
+                cv2.line(img, (k, int(h * 0.2)), (k + 40, int(h * 0.45)), (30, 60, 105), 3)
         for sx, sy in spots:
             cv2.circle(img, (int(sx * w), int(sy * h)), r, ORANGE_BGR, -1, cv2.LINE_AA)
         visible = BALL_T0 <= t <= BALL_T1 and not (gap and gap[0] <= t <= gap[1])
         if visible:
             x, y = truth_xy(t)
-            cv2.circle(img, (int(round(x * w)), int(round(y * h))), r, ORANGE_BGR, -1, cv2.LINE_AA)
+            cx, cy = int(round(x * w)), int(round(y * h))
+            if seams:  # dull indoor ball, split into pieces by dark seams (like gym footage)
+                cv2.circle(img, (cx, cy), r + 3, (70, 100, 150), -1, cv2.LINE_AA)
+                cv2.line(img, (cx - r - 3, cy), (cx + r + 3, cy), (25, 25, 30), 3)
+                cv2.line(img, (cx, cy - r - 3), (cx, cy + r + 3), (25, 25, 30), 3)
+            else:
+                cv2.circle(img, (cx, cy), r, ORANGE_BGR, -1, cv2.LINE_AA)
+        if pass_back and BALL_T1 < t <= BALL_T1 + 0.8:  # right after, a ball heads back the other way
+            u = (t - BALL_T1) / 0.8
+            bx, by = 0.8 - 0.5 * u, 0.77 - 0.15 * u
+            cv2.circle(img, (int(bx * w), int(by * h)), r, ORANGE_BGR, -1, cv2.LINE_AA)
+        if late_ball and BALL_T1 + 0.5 <= t <= BALL_T1 + 0.9:  # another ball, far away, much later
+            u = (t - BALL_T1 - 0.5) / 0.4
+            cv2.circle(img, (int((0.85 + 0.05 * u) * w), int((0.6 + 0.1 * u) * h)), r, ORANGE_BGR, -1, cv2.LINE_AA)
         if rotation == 90:  # coded picture is the display picture turned counter-clockwise
             img = cv2.rotate(img, cv2.ROTATE_90_COUNTERCLOCKWISE)
         proc.stdin.write(img.tobytes())

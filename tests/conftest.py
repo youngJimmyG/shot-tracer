@@ -40,3 +40,23 @@ def distractor_clip(tmp_path_factory):
 @pytest.fixture(scope="session")
 def gap_clip(tmp_path_factory):
     return _clip(tmp_path_factory, "gap", gap=(1.0, 1.4))
+
+
+@pytest.fixture(scope="session")
+def wood_clip(tmp_path_factory):
+    return _clip(tmp_path_factory, "wood", wood=True)
+
+
+@pytest.fixture(scope="session")
+def seams_clip(tmp_path_factory):
+    return _clip(tmp_path_factory, "seams", seams=True)
+
+
+@pytest.fixture(scope="session")
+def pass_back_clip(tmp_path_factory):
+    return _clip(tmp_path_factory, "passback", pass_back=True)
+
+
+@pytest.fixture(scope="session")
+def late_ball_clip(tmp_path_factory):
+    return _clip(tmp_path_factory, "lateball", late_ball=True)

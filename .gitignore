@@ -8,3 +8,5 @@ samples/
 *.MOV
 *.mp4
 .superpowers/
+.venv/
+certs/

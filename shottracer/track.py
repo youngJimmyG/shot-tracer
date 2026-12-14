@@ -3,7 +3,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .detect import BlobDetector, Detector
+from .detect import (BlobDetector, ColorDetector, Detector, sample_color, sample_matching_color,
+                     sample_tap_color)
 from .probe import ClipInfo
 from .proxy import iter_proxy
 
@@ -18,21 +19,75 @@ class Observation:
     y: float
 
 
-def _predict(hist: list[tuple[float, float, float]], t: float) -> tuple[float, float, float]:
-    """Predicted (x, y) at t and speed (px/s) from recent (t, x, y) history."""
+def _predict(hist: list[tuple[float, float, float]], t: float) -> tuple[float, float, float, float, float]:
+    """Predicted (x, y) at t, speed (px/s) and velocity (vx, vy) from recent (t, x, y) history."""
     if len(hist) == 1:
-        return hist[0][1], hist[0][2], 0.0
+        return hist[0][1], hist[0][2], 0.0, 0.0, 0.0
     pts = np.array(hist[-8:])
     ts, xs, ys = pts[:, 0], pts[:, 1], pts[:, 2]
     deg = 2 if len(pts) >= 4 else 1
     px, py = np.polyfit(ts, xs, deg), np.polyfit(ts, ys, deg)
     vx, vy = np.polyval(np.polyder(px), t), np.polyval(np.polyder(py), t)
-    return float(np.polyval(px, t)), float(np.polyval(py, t)), float(np.hypot(vx, vy))
+    return float(np.polyval(px, t)), float(np.polyval(py, t)), float(np.hypot(vx, vy)), float(vx), float(vy)
+
+
+GATE_MAX = 0.15     # fraction of frame width: the search never grows past this
+
+
+def search_radius(W: int, n_hist: int, speed: float, since: float) -> float:
+    """How far from the predicted spot to look. Wider while the ball is hidden, but capped,
+    so a long gap (ball in the net) can't reach a different ball across the court."""
+    base = (0.15 if n_hist < 2 else 0.05) * W
+    return min(GATE_MAX * W, base + 0.6 * speed * since)
+
+
+MAX_TURN_COS = 0.8   # a new position must be within ~37° of where the arc says it goes next
+
+
+STEP_RATIO = (0.3, 2.5)   # a step may be this much shorter/longer than the arc predicts
+
+
+def consistent_step(dx: float, dy: float, pdx: float, pdy: float) -> bool:
+    """Is moving (dx, dy) consistent with the flight, which predicts (pdx, pdy)? Free flight
+    doesn't turn around or suddenly leap: a bounce, a pass the other way, or a jump onto a
+    hand ends the trace instead of continuing on the wrong thing."""
+    n1, n2 = np.hypot(dx, dy), np.hypot(pdx, pdy)
+    if max(n1, n2) < 2.0:           # sub-2px steps: too small to judge
+        return True
+    if n1 < 1e-6 or n2 < 1e-6:
+        return False
+    if (dx * pdx + dy * pdy) / (n1 * n2) < MAX_TURN_COS:
+        return False
+    slack = 2.0                     # px of detection noise
+    return STEP_RATIO[0] * n2 - slack <= n1 <= STEP_RATIO[1] * n2 + slack
+
+
+def _seed(det, img, prev, sx, sy, W, learn):
+    """The ball under the tap. With learning on, the ball's own color is taken from the
+    tap (via an orange blob there if one exists), so dull or split-up balls still count."""
+    near = lambda cs: [c for c in cs if np.hypot(c.x - sx, c.y - sy) <= SEED_RADIUS * W]
+    dist = lambda c: np.hypot(c.x - sx, c.y - sy)
+    blobs = near(det.detect(img, prev, None))
+    if not learn:
+        return min(blobs, key=dist) if blobs else None
+    # (with learning on, the returned candidate carries .ref: the color it was found by)
+    if blobs:
+        b = min(blobs, key=dist)
+        ref = sample_color(img, b.x, b.y, b.r)
+    else:
+        ref = sample_tap_color(img, sx, sy, 0.015 * W)
+    cands = [c for c in near(ColorDetector(ref).detect(img, None, None)) if 2 <= c.r <= 0.08 * W]
+    if not cands:
+        return None
+    best = min(cands, key=dist)
+    best.ref = ref
+    return best
 
 
 def track(info: ClipInfo, seed_t: float, seed_xy: tuple[float, float],
           detector: Detector | None = None, max_seconds: float = 4.0,
           long_edge: int = 960) -> list[Observation]:
+    learn = detector is None          # default: find the ball by orange, then by its own color
     det = detector or BlobDetector()
     hist: list[tuple[float, float, float]] = []
     prev = None
@@ -47,28 +102,33 @@ def track(info: ClipInfo, seed_t: float, seed_xy: tuple[float, float],
             continue
         if not hist:
             sx, sy = seed_xy[0] * W, seed_xy[1] * H
-            cands = det.detect(img, prev, None)
-            near = [c for c in cands if np.hypot(c.x - sx, c.y - sy) <= SEED_RADIUS * W]
-            if not near:
+            c = _seed(det, img, prev, sx, sy, W, learn)
+            if c is None:
                 return []
-            c = min(near, key=lambda c: np.hypot(c.x - sx, c.y - sy))
             hist.append((f.t, c.x, c.y))
             radii = [c.r]
+            if learn:
+                det = ColorDetector(c.ref, require_motion=True)
             prev = img
             continue
         if f.t - hist[-1][0] > LOST_AFTER:
             break
-        px, py, speed = _predict(hist, f.t)
+        px, py, speed, vx, vy = _predict(hist, f.t)
         since = f.t - hist[-1][0]
-        gate = (0.15 if len(hist) < 2 else 0.05) * W + 0.6 * speed * since
+        gate = search_radius(W, len(hist), speed, since)
         # whole-frame detect: cropping to the gate can cut a merged blob and hide the merge
         med = float(np.median(radii[-5:]))  # recent size: the ball shrinks as it flies away
         # much bigger than usual = merged with something; much smaller = a fragment
+        hi = 1.8 if len(radii) < 3 else 1.3   # the tap's size can be a fragment; learn it first
+        lt, lx, ly = hist[-1]
         cands = [c for c in det.detect(img, prev, None)
-                 if np.hypot(c.x - px, c.y - py) <= gate and 0.5 * med <= c.r <= 1.3 * med]
+                 if np.hypot(c.x - px, c.y - py) <= gate and 0.5 * med <= c.r <= hi * med
+                 and (len(hist) < 3 or consistent_step(c.x - lx, c.y - ly, px - lx, py - ly))]
         if cands:
             c = max(cands, key=lambda c: c.score / (1.0 + np.hypot(c.x - px, c.y - py) / gate))
             hist.append((f.t, c.x, c.y))
             radii.append(c.r)
+            if learn:
+                det.update(sample_matching_color(img, c.x, c.y, c.r, det.ref, det.tol))
         prev = img
     return [Observation(t, x / W, y / H) for t, x, y in hist]

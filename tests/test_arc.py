@@ -44,9 +44,17 @@ def test_path_is_cut_where_the_arc_leaves_the_frame():
     assert all(pt.y <= 1.1 for pt in p.points)
 
 
+def jitter(points):
+    """Second differences of the path minus those of the true arc: wobble, not curvature."""
+    xy = np.array([(p.x, p.y) for p in points])
+    tr = np.array([truth_xy(p.t) for p in points])
+    return float(np.abs(np.diff(xy - tr, n=2, axis=0)).max())
+
+
 def test_jittery_detections_come_out_smooth():
-    p = fit_path(_obs(noise=0.004), fps=FPS)
-    assert max_second_difference(p.points) < 0.002
+    for seed in range(5):
+        p = fit_path(_obs(noise=0.004, seed=seed), fps=FPS)
+        assert jitter([q for q in p.points if q.t <= 2.0]) < 0.0015
 
 
 def test_one_wild_detection_is_ignored():
@@ -73,3 +81,24 @@ def test_trim_keeps_only_the_window():
     p = trim(fit_path(_obs(), fps=FPS), 0.8, 1.5)
     assert p.start_t >= 0.8 - 1e-9 and p.end_t <= 1.5 + 1e-9
     assert all(0.8 - 1e-9 <= q.t <= 1.5 + 1e-9 for q in p.points)
+
+
+def test_a_bounce_at_the_end_does_not_bend_the_flight():
+    obs = _obs(t1=1.8)
+    x, y = truth_xy(1.8)
+    for k in range(1, 13):          # ball drops straight down after hitting the rim
+        obs.append(Observation(round(1.8 + k / FPS, 6), x, y + 0.03 * k))
+    p = fit_path(obs, fps=FPS)
+    flight = [q for q in p.points if q.t <= 1.75]
+    assert max(abs(q.x - truth_xy(q.t)[0]) + abs(q.y - truth_xy(q.t)[1]) for q in flight) < 0.01
+
+
+def test_gap_fill_uses_only_nearby_flight():
+    # gap mid-flight, then a bounce much later: the gap must still sit on the true arc
+    obs = [o for o in _obs(t1=1.8) if not (1.0 <= o.t <= 1.3)]
+    x, y = truth_xy(1.8)
+    for k in range(1, 13):
+        obs.append(Observation(round(1.8 + k / FPS, 6), x - 0.02 * k, y))
+    p = fit_path(obs, fps=FPS)
+    gap = [q for q in p.points if 1.05 < q.t < 1.25]
+    assert gap and max(abs(q.y - truth_xy(q.t)[1]) for q in gap) < 0.01
