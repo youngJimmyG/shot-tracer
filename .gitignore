@@ -10,3 +10,4 @@ samples/
 .superpowers/
 .venv/
 certs/
+*.pt
