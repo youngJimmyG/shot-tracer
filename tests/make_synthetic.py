@@ -50,9 +50,12 @@ def make_clip(path, *, size=(360, 640), fps=30, duration=3.0, rotation=0,
     vf = []
     if vfr:
         vf.append("setpts='(N/%d + 0.002*(2*mod(N,2)-1)*gt(N,0))/TB'" % fps)
+    if hdr:  # real HLG pixels, as an iPhone would record them
+        vf.append("zscale=tin=bt709:pin=bt709:min=gbr:rin=full:t=arib-std-b67:p=bt2020:m=bt2020nc:r=tv:npl=203")
     if vf:
-        cmd += ["-vf", ",".join(vf), "-fps_mode", "passthrough",
-                "-video_track_timescale", "90000"]
+        cmd += ["-vf", ",".join(vf)]
+    if vfr:
+        cmd += ["-fps_mode", "passthrough", "-video_track_timescale", "90000"]
     cmd += ["-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error",
             "-tag:v", "hvc1"]
     if hdr:
