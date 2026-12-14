@@ -57,3 +57,28 @@ def test_premultiplied_alpha():
 def test_empty_path_draws_nothing():
     p = ShotPath(start_t=0, end_t=0, points=[])
     assert draw_frame(p, 1.0, SIZE)[..., 3].max() == 0
+
+
+def test_full_opacity_until_hold_ends():
+    from shottracer.draw import tracer_opacity
+    p = _path()   # ends 2.0, default hold 1.0 / fade 1.0
+    assert tracer_opacity(p, 1.5) == 1.0 and tracer_opacity(p, 2.99) == 1.0
+
+
+def test_half_way_through_fade_is_half():
+    from shottracer.draw import tracer_opacity
+    assert abs(tracer_opacity(_path(), 3.5) - 0.5) < 0.02
+    full = draw_frame(_path(), 2.5, SIZE)[..., 3].astype(int).max()
+    half = draw_frame(_path(), 3.5, SIZE)[..., 3].astype(int).max()
+    assert abs(half - full / 2) <= 8
+
+
+def test_gone_after_fade():
+    assert draw_frame(_path(), 4.01, SIZE)[..., 3].max() == 0
+
+
+def test_hold_and_fade_come_from_the_style():
+    from shottracer.draw import tracer_opacity
+    p = _path()
+    p.style.hold, p.style.fade = 0.0, 0.5
+    assert tracer_opacity(p, 2.25) == 0.5 and tracer_opacity(p, 2.6) == 0.0

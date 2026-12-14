@@ -16,6 +16,8 @@ class Style:
     name: str = "broadcast"   # "broadcast" | "glow"
     color: str = "#ff6a1a"
     width: float = 0.008      # fraction of display width
+    hold: float = 1.0         # seconds the finished tracer stays after the ball reaches the rim
+    fade: float = 1.0         # seconds it takes to dissolve after that
 
 
 @dataclass

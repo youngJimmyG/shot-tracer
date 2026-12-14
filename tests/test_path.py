@@ -24,3 +24,10 @@ def test_json_has_version_and_sport(tmp_path):
 def test_defaults():
     p = ShotPath(start_t=0, end_t=0, points=[])
     assert p.style == Style("broadcast", "#ff6a1a", 0.008)
+
+
+def test_old_path_json_without_hold_fade_loads_with_defaults(tmp_path):
+    f = tmp_path / "old.json"
+    f.write_text('{"start_t": 0, "end_t": 1, "points": [], "style": {"name": "glow", "color": "#ffffff", "width": 0.01}}')
+    s = load_path(f).style
+    assert (s.hold, s.fade) == (1.0, 1.0) and s.name == "glow"

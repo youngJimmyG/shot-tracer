@@ -48,11 +48,22 @@ def _stroke(size, poly, width, rgb, fade=True, scale=1.0):
     return buf
 
 
+def tracer_opacity(path: ShotPath, t: float) -> float:
+    """1 until end + hold, then fading linearly to 0 over `fade` seconds."""
+    since = t - (path.end_t + path.style.hold)
+    if since <= 0:
+        return 1.0
+    if path.style.fade <= 0 or since >= path.style.fade:
+        return 0.0
+    return 1.0 - since / path.style.fade
+
+
 def draw_frame(path: ShotPath, t: float, size: tuple[int, int]) -> np.ndarray:
     """RGBA (premultiplied) uint8 image of size (width, height) with the tracer at time t."""
     W, H = size
+    opacity = tracer_opacity(path, t)
     poly = visible_polyline(path, t)
-    if len(poly) < 2:
+    if len(poly) < 2 or opacity <= 0:
         return np.zeros((H, W, 4), np.uint8)
     st = path.style
     rgb = _rgb(st.color)
@@ -75,6 +86,6 @@ def draw_frame(path: ShotPath, t: float, size: tuple[int, int]) -> np.ndarray:
         ctx.arc(poly[-1][0] * W, poly[-1][1] * H, lw * 0.9, 0, 2 * np.pi)
         ctx.fill()
         out += np.ndarray((H, W, 4), np.uint8, surf.get_data()).astype(np.float32)
-    out = np.clip(out, 0, 255).astype(np.uint8)
+    out = (np.clip(out, 0, 255) * opacity).astype(np.uint8)
     out[..., :3] = np.minimum(out[..., :3], out[..., 3:4])   # keep valid premultiplied
     return out[..., [2, 1, 0, 3]].copy()                       # BGRA → RGBA
