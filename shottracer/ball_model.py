@@ -24,13 +24,22 @@ class FrameDets:
     boxes: list[Box] = field(default_factory=list)
 
 
+def pick_device() -> str:
+    """Apple GPU on the Mac mini, CUDA if present, else CPU."""
+    import torch
+    if torch.backends.mps.is_available():
+        return "mps"
+    return "cuda:0" if torch.cuda.is_available() else "cpu"
+
+
 def yolo_model(weights: str | None = None, conf: float = 0.1) -> BallModel:
     """Ultralytics YOLO (official COCO weights), 'sports ball' only."""
     from ultralytics import YOLO          # heavy import: only when a real model is wanted
     m = YOLO(weights or os.environ.get("SHOTTRACER_MODEL", "yolo11s.pt"))
+    device = pick_device()
 
     def run(img: np.ndarray):
-        r = m.predict(img, imgsz=SCAN_EDGE, conf=conf, classes=[SPORTS_BALL], verbose=False)[0]
+        r = m.predict(img, imgsz=SCAN_EDGE, conf=conf, classes=[SPORTS_BALL], device=device, verbose=False)[0]
         return [((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, b[2] - b[0], c)
                 for b, c in zip(r.boxes.xyxy.tolist(), r.boxes.conf.tolist())]
     return run

@@ -54,3 +54,12 @@ def test_yolo_model_finds_ball_in_sample():
     model = yolo_model()
     f = next(iter_proxy(probe(SAMPLE), long_edge=960, t0=2.6, t1=2.65))
     assert any(conf >= 0.1 for *_, conf in model(f.image))
+
+
+def test_uses_the_mac_gpu_when_there_is_one(monkeypatch):
+    import torch
+    from shottracer.ball_model import pick_device
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: True)
+    assert pick_device() == "mps"
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
+    assert pick_device() in ("cpu", "cuda:0")
