@@ -61,18 +61,76 @@ def cut_at_release(flight_points, before: list[Observation]) -> list[Observation
     return sorted(kept, key=lambda o: o.t)
 
 
+CORE_DROP = 0.12      # the top of the arc: within this share of the frame height of its highest point
+EDGE_WINDOW = 0.3     # s: an end point is judged against the arc's points this close to it
+
+
+def trim_flight(points) -> tuple[int, int]:
+    """First and last index of the free flight within a detector flight: the detector can
+    also see the ball in the shooter's hands before the release and falling or rolling away
+    after the net. Grow outward from the top of the arc while the points stay on its curve;
+    going forward, stop at the net (the ball suddenly slows)."""
+    n = len(points)
+    if n < 6:
+        return 0, n - 1
+    ys = np.array([p[2] for p in points])
+    top = float(ys.min())
+    core = [i for i in range(n) if ys[i] <= top + CORE_DROP]
+    a, b = core[0], core[-1]
+    while b - a + 1 < 5 and (a > 0 or b < n - 1):
+        a, b = max(0, a - 1), min(n - 1, b + 1)
+
+    def off_curve(lo, hi, i):
+        """How far point i is from the curve through the accepted points within 0.3 s of it
+        (0 when there are too few to judge, e.g. the ball was just out over the top)."""
+        t_i = points[i][0]
+        seg = [p for p in points[lo:hi + 1] if abs(p[0] - t_i) <= EDGE_WINDOW][:8] if i < lo else \
+              [p for p in points[lo:hi + 1] if abs(p[0] - t_i) <= EDGE_WINDOW][-8:]
+        if len(seg) < 4:
+            return 0.0
+        ts = np.array([p[0] for p in seg])
+        deg = 2 if len(seg) >= 4 else 1
+        cx = np.polyfit(ts, [p[1] for p in seg], deg)
+        cy = np.polyfit(ts, [p[2] for p in seg], deg)
+        t, x, y = points[i][:3]
+        return float(np.hypot(x - np.polyval(cx, t), y - np.polyval(cy, t)))
+
+    while a > 0 and off_curve(a, b, a - 1) <= RELEASE_TOL:
+        a -= 1
+    speeds = []
+    while b < n - 1:
+        (t0, x0, y0), (t1, x1, y1) = points[b][:3], points[b + 1][:3]
+        if t1 <= t0:
+            b += 1
+            continue
+        v = np.hypot(x1 - x0, y1 - y0) / (t1 - t0)
+        recent = speeds[-6:] or [v]
+        if v < STALL * float(np.median(recent)):
+            b += 1                              # the net has it: keep this point, then stop
+            break
+        if off_curve(a, b, b + 1) > 2 * RELEASE_TOL:
+            break
+        speeds.append(v)
+        b += 1
+    return a, b
+
+
 def trace_shot(info: ClipInfo, flight: Flight) -> ShotPath:
     W, _ = proxy_size(info, TRACK_EDGE)
+    a, b = trim_flight(flight.points)
+    caught = b < len(flight.points) - 1            # the detector already saw it stop in the net
+    flight = Flight(flight.points[a:b + 1])
     t0, x0, y0, w0 = flight.points[0]
     t1, x1, y1, w1 = flight.points[-1]
     before = track(info, t0, (x0, y0), backward=True, max_seconds=BACK_SECONDS,
                    long_edge=TRACK_EDGE, seed_r=max(2.0, w0 * W / 2))
-    after = track(info, t1, (x1, y1), max_seconds=FWD_SECONDS,
-                  long_edge=TRACK_EDGE, seed_r=max(2.0, w1 * W / 2))
+    after = [] if caught else track(info, t1, (x1, y1), max_seconds=FWD_SECONDS,
+                                    long_edge=TRACK_EDGE, seed_r=max(2.0, w1 * W / 2))
     # the detector's own points win; the tracker only adds what lies outside the flight
     obs = [Observation(t, x, y) for t, x, y, _ in flight.points]
     obs += cut_at_release(flight.points, [o for o in before if o.t < t0 - 1e-3])
-    obs += cut_at_net(flight.points, [o for o in after if o.t > t1 + 1e-3])
+    if not caught:
+        obs += cut_at_net(flight.points, [o for o in after if o.t > t1 + 1e-3])
     obs.sort(key=lambda o: o.t)
     return fit_path(obs, fps=info.avg_fps or 30, extend=0.0)
 

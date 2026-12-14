@@ -62,3 +62,42 @@ def one_shot(path):
     """Wrap a single ShotPath as a ClipShots (export's input)."""
     from shottracer.path import ClipShots, ShotEntry
     return ClipShots(shots=[ShotEntry(path)], style=path.style)
+
+
+def orange_box(img_bgr: np.ndarray):
+    """The orange ball's center and width in px (like a detector box), or None."""
+    import cv2
+    hsv = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2HSV)
+    m = cv2.inRange(hsv, (8, 150, 150), (22, 255, 255))
+    n, lab, st, cen = cv2.connectedComponentsWithStats(m)
+    if n < 2:
+        return None
+    i = 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))
+    if st[i, cv2.CC_STAT_AREA] < 6:
+        return None
+    return float(cen[i][0]), float(cen[i][1]), float(st[i, cv2.CC_STAT_WIDTH])
+
+
+def stick_ankles(img_bgr: np.ndarray):
+    """A pose-model stand-in for the synthetic court clips: the bottom ends of the
+    stick figure's two legs, as one person's 17 COCO keypoints."""
+    import cv2
+    leg = np.all(np.abs(img_bgr.astype(int) - (90, 60, 40)) < 14, axis=2).astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(leg)
+    if n < 2:
+        return []
+    body = 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))    # the figure, not edges of painted lines
+    ys, xs = np.nonzero(lab == body)
+    if len(xs) < 20:
+        return []
+    k = np.zeros((17, 3))
+    k[:, 2] = 0.9
+    mid = np.median(xs)
+    for j, side in ((15, xs < mid), (16, xs >= mid)):
+        if side.sum() == 0:
+            return []
+        y = ys[side].max()
+        x = xs[side][ys[side] >= y - 2].mean()
+        k[j] = (x, y - 3, 0.9)                   # the line's round end sits ~half its width below the ankle
+    k[:15, 0], k[:15, 1] = mid, ys.min()
+    return [k]

@@ -21,6 +21,7 @@ def client(tmp_path, monkeypatch):
     import server
     importlib.reload(server)
     monkeypatch.setattr(server, "get_model", lambda: fake_model)
+    monkeypatch.setattr(server, "get_pose_model", lambda: None)
     return TestClient(server.app)
 
 
@@ -111,3 +112,44 @@ def test_upload_of_non_video_is_400(client, tmp_path):
 def test_index_page_served(client):
     r = client.get("/")
     assert r.status_code == 200 and "<html" in r.text.lower()
+
+
+def test_scan_saves_stats_for_each_shot(client, monkeypatch, tmp_path):
+    import server
+    from helpers import stick_ankles
+    from make_synthetic import Shot3D, behind_shooter_camera, make_court_clip
+    from shottracer.probe import video_focal_px
+    from test_autoshot import box_model
+    p = str(tmp_path / "court.mov")
+    shot = Shot3D(feet=(6.0, 27.0), release_t=1.0)
+    truth = make_court_clip(p, [shot], [(0.0, behind_shooter_camera(f_frac=video_focal_px(24.0, (540, 960)) / 960))])
+    monkeypatch.setattr(server, "get_model", lambda: box_model)
+    monkeypatch.setattr(server, "get_pose_model", lambda: stick_ankles)
+
+    class C:
+        path = p
+    cid = _scanned(client, C)
+    shots = client.get(f"/api/clips/{cid}/shots").json()
+    st = shots["shots"][0]["stats"]
+    assert shots["show_stats"] is True
+    assert st["method"] == "ball" and abs(st["distance_ft"] - truth.shots[0].dist) <= 2.5
+    assert st["result"] == "bucket"
+
+
+def test_stats_failure_does_not_break_scan(client, sdr_clip, monkeypatch):
+    import server
+
+    def broken(img):
+        raise RuntimeError("pose model failed")
+    monkeypatch.setattr(server, "get_pose_model", lambda: broken)
+    cid = _scanned(client, sdr_clip)
+    assert len(client.get(f"/api/clips/{cid}/shots").json()["shots"]) == 1
+
+
+def test_rescan_keeps_the_stats_switch(client, sdr_clip):
+    cid = _scanned(client, sdr_clip)
+    body = client.get(f"/api/clips/{cid}/shots").json()
+    body["show_stats"] = False
+    client.put(f"/api/clips/{cid}/shots", json=body)
+    _wait(client, client.post(f"/api/clips/{cid}/scan").json()["job"])
+    assert client.get(f"/api/clips/{cid}/shots").json()["show_stats"] is False
