@@ -101,7 +101,7 @@ def export(info: ClipInfo, path: ShotPath, out_file: str,
         cmd = ["ffmpeg", "-v", "error", "-y", "-nostats", "-progress", "pipe:1",
                "-i", info.path, "-f", "concat", "-safe", "0", "-i", lst,
                "-filter_complex", fc, "-map", "[v]", "-map", "0:a?", "-c:a", "copy",
-               "-fps_mode", "passthrough", "-map_metadata", "-1"]
+               "-fps_mode", "passthrough", "-map_metadata", "0"]   # keeps the recording date for Photos
         cmd += _encoder_args(info, ten_bit) + _color_args(info)
         cmd += ["-movflags", "+faststart", out_file]
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)

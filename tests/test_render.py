@@ -56,3 +56,19 @@ def test_audio_is_kept(tmp_path):
     streams = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
                               "-of", "csv=p=0", out], capture_output=True, text=True).stdout.split()
     assert "audio" in streams
+
+
+def test_export_keeps_the_recording_date(tmp_path):
+    import json
+    import subprocess
+    from make_synthetic import make_clip
+    from shottracer.path import ShotPath
+    src = tmp_path / "d.mov"
+    make_clip(str(src), duration=1.0)
+    dated = tmp_path / "dated.mov"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(src), "-c", "copy", "-metadata",
+                    "creation_time=2026-11-02T18:04:05.000000Z", str(dated)], check=True)
+    out = export(probe(str(dated)), ShotPath(start_t=0, end_t=0, points=[]), str(tmp_path / "o.mp4"))
+    tags = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format_tags",
+                                      "-of", "json", out], capture_output=True, text=True).stdout)
+    assert tags["format"]["tags"]["creation_time"].startswith("2026-11-02T18:04:05")
