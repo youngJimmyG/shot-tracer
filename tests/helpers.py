@@ -56,3 +56,9 @@ def sample_path_for(clip):
     ts = [t for t in clip.truth["all_times"] if BALL_T0 <= t <= BALL_T1]
     pts = [PathPoint(t, *truth_xy(t), "detected") for t in ts]
     return ShotPath(start_t=pts[0].t, end_t=pts[-1].t, points=pts)
+
+
+def one_shot(path):
+    """Wrap a single ShotPath as a ClipShots (export's input)."""
+    from shottracer.path import ClipShots, ShotEntry
+    return ClipShots(shots=[ShotEntry(path)], style=path.style)

@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 
 from shottracer.arc import fit_path
 from shottracer.jobs import Jobs
-from shottracer.path import load_path, path_from_dict, path_to_dict, save_path
+from shottracer.path import ClipShots, ShotEntry, load_path, path_from_dict, path_to_dict, save_path
 from shottracer.preview import make_preview
 from shottracer.probe import NotAVideo, probe
 from shottracer.render import export
@@ -119,7 +119,7 @@ def do_export(cid: str):
     (d / "export.mp4").unlink(missing_ok=True)
     tmp = d / "export.part.mp4"
     def run(progress):
-        export(info, path, str(tmp), progress)
+        export(info, ClipShots([ShotEntry(path)], path.style), str(tmp), progress)
         tmp.replace(d / "export.mp4")
     return {"job": jobs.submit(run)}
 

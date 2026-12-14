@@ -9,8 +9,8 @@ from typing import Callable
 import cv2
 import numpy as np
 
-from .draw import draw_frame
-from .path import ShotPath
+from .draw import draw_shots, shot_phase
+from .path import ClipShots
 from .probe import ClipInfo
 
 # overlay (sRGB) → the clip's HDR color, so the tracer isn't washed out or neon
@@ -79,28 +79,31 @@ def _write_png(img_rgba_premul: np.ndarray, file: str) -> None:
     cv2.imwrite(file, cv2.cvtColor(out, cv2.COLOR_RGBA2BGRA), [cv2.IMWRITE_PNG_COMPRESSION, 1])
 
 
-def export(info: ClipInfo, path: ShotPath, out_file: str,
+def export(info: ClipInfo, clip: ClipShots, out_file: str,
            progress: Callable[[float], None] | None = None) -> str:
     size = (info.width, info.height)
     times = frame_times(info.path)
     tmp = tempfile.mkdtemp(prefix="shottracer-")
     try:
-        # one overlay image per source frame while the line grows, one held image before/after
+        # a new overlay image only while some tracer is growing or fading; otherwise the
+        # previous image is held (a single entry with a longer duration)
         entries: list[tuple[str, float]] = []
         empty = os.path.join(tmp, "empty.png")
         _write_png(np.zeros((size[1], size[0], 4), np.uint8), empty)
-        start = path.start_t if path.points else float("inf")
-        end = path.end_t if path.points else float("inf")
+        enabled = [e.path for e in clip.shots if e.enabled]
+        prev_key = None
         n = len(times)
         for i, t in enumerate(times):
             dur = (times[i + 1] - t) if i + 1 < n else max(1e-3, info.duration - t) or 1 / 30
-            if t < start - 1e-6:
+            key = tuple(shot_phase(p, clip.style, t) for p in enabled)
+            if all(k in ("before", "gone") for k in key):
                 f = empty
-            elif t <= end + 1e-6 or not entries or entries[-1][0] == empty:
-                f = os.path.join(tmp, f"o{i:06d}.png")
-                _write_png(draw_frame(path, t, size), f)
+            elif entries and key == prev_key and not any(isinstance(k, tuple) for k in key):
+                f = entries[-1][0]
             else:
-                f = entries[-1][0]                     # line is complete: hold the last image
+                f = os.path.join(tmp, f"o{i:06d}.png")
+                _write_png(draw_shots(clip, t, size), f)
+            prev_key = key
             if entries and entries[-1][0] == f:
                 entries[-1] = (f, entries[-1][1] + dur)
             else:

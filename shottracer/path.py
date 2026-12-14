@@ -51,3 +51,41 @@ def save_path(p: ShotPath, file) -> None:
 def load_path(file) -> ShotPath:
     with open(file) as fh:
         return path_from_dict(json.load(fh))
+
+
+@dataclass
+class ShotEntry:
+    path: ShotPath
+    enabled: bool = True
+
+
+@dataclass
+class ClipShots:
+    """All the shots found in one clip, drawn with one shared style."""
+    shots: list[ShotEntry]
+    style: Style = field(default_factory=Style)
+    version: int = 2
+
+
+def clip_shots_to_dict(c: ClipShots) -> dict:
+    return {"version": 2, "style": asdict(c.style),
+            "shots": [{"enabled": e.enabled, "path": path_to_dict(e.path)} for e in c.shots]}
+
+
+def clip_shots_from_dict(d: dict) -> ClipShots:
+    if int(d.get("version", 1)) < 2:                     # an old single-path file: one shot
+        p = path_from_dict(d)
+        return ClipShots(shots=[ShotEntry(p)], style=p.style)
+    style = Style(**d.get("style", {}))
+    return ClipShots(shots=[ShotEntry(path_from_dict(s["path"]), bool(s.get("enabled", True)))
+                            for s in d.get("shots", [])], style=style)
+
+
+def save_clip_shots(c: ClipShots, file) -> None:
+    with open(file, "w") as fh:
+        json.dump(clip_shots_to_dict(c), fh)
+
+
+def load_clip_shots(file) -> ClipShots:
+    with open(file) as fh:
+        return clip_shots_from_dict(json.load(fh))

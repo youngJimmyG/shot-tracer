@@ -31,3 +31,19 @@ def test_old_path_json_without_hold_fade_loads_with_defaults(tmp_path):
     f.write_text('{"start_t": 0, "end_t": 1, "points": [], "style": {"name": "glow", "color": "#ffffff", "width": 0.01}}')
     s = load_path(f).style
     assert (s.hold, s.fade) == (1.0, 1.0) and s.name == "glow"
+
+
+def test_round_trip_clip_shots(tmp_path):
+    from shottracer.path import ClipShots, ShotEntry, load_clip_shots, save_clip_shots
+    c = ClipShots(shots=[ShotEntry(sample_path()), ShotEntry(sample_path(), enabled=False)],
+                  style=Style(name="glow", hold=0.5, fade=2.0))
+    save_clip_shots(c, tmp_path / "s.json")
+    assert load_clip_shots(tmp_path / "s.json") == c
+    assert json.loads((tmp_path / "s.json").read_text())["version"] == 2
+
+
+def test_v1_file_loads_as_one_shot(tmp_path):
+    from shottracer.path import load_clip_shots
+    save_path(sample_path(), tmp_path / "p.json")
+    c = load_clip_shots(tmp_path / "p.json")
+    assert len(c.shots) == 1 and c.shots[0].enabled and c.style == sample_path().style

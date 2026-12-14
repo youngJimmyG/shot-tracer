@@ -3,7 +3,9 @@ import cairocffi as cairo
 import cv2
 import numpy as np
 
-from .path import ShotPath
+import dataclasses
+
+from .path import ClipShots, ShotPath
 
 FADE_PORTION = 0.4   # oldest part of the line that fades out
 FADE_MIN = 0.25      # opacity at the very start of the line
@@ -89,3 +91,31 @@ def draw_frame(path: ShotPath, t: float, size: tuple[int, int]) -> np.ndarray:
     out = (np.clip(out, 0, 255) * opacity).astype(np.uint8)
     out[..., :3] = np.minimum(out[..., :3], out[..., 3:4])   # keep valid premultiplied
     return out[..., [2, 1, 0, 3]].copy()                       # BGRA → RGBA
+
+
+def draw_shots(clip: ClipShots, t: float, size: tuple[int, int]) -> np.ndarray:
+    """Every enabled shot's tracer at time t, in the clip's style, later shots on top."""
+    W, H = size
+    out = np.zeros((H, W, 4), np.float32)
+    for e in clip.shots:
+        if not e.enabled:
+            continue
+        img = draw_frame(dataclasses.replace(e.path, style=clip.style), t, size).astype(np.float32)
+        if img[..., 3].max() == 0:
+            continue
+        out = img + out * (1.0 - img[..., 3:4] / 255.0)        # premultiplied "over"
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def shot_phase(path: ShotPath, style, t: float):
+    """What a tracer is doing at t: a constant label while it looks the same, or a
+    (label, t) pair while it is changing. Lets export reuse unchanged overlay frames."""
+    if not path.points or t < path.start_t:
+        return "before"
+    if t <= path.end_t:
+        return ("growing", t)
+    if t <= path.end_t + style.hold:
+        return "holding"
+    if t <= path.end_t + style.hold + style.fade:
+        return ("fading", t)
+    return "gone"

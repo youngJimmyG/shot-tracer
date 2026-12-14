@@ -82,3 +82,33 @@ def test_hold_and_fade_come_from_the_style():
     p = _path()
     p.style.hold, p.style.fade = 0.0, 0.5
     assert tracer_opacity(p, 2.25) == 0.5 and tracer_opacity(p, 2.6) == 0.0
+
+
+def _shot(t0, t1, x0):
+    pts = [PathPoint(round(t0 + i / 30, 6), x0 + 0.004 * i, 0.3 + 0.002 * i, "detected")
+           for i in range(int((t1 - t0) * 30) + 1)]
+    return ShotPath(start_t=pts[0].t, end_t=pts[-1].t, points=pts)
+
+
+def test_overlapping_tracers_both_drawn():
+    from shottracer.draw import draw_shots
+    from shottracer.path import ClipShots, ShotEntry
+    a, b = _shot(0.5, 1.0, 0.1), _shot(1.5, 2.0, 0.6)
+    img = draw_shots(ClipShots([ShotEntry(a), ShotEntry(b)], Style()), 1.8, SIZE)
+    assert _alpha_near(img, a.points[5].x, a.points[5].y) > 64      # A still holding
+    assert _alpha_near(img, b.points[3].x, b.points[3].y) > 64      # B growing
+
+
+def test_disabled_shot_not_drawn():
+    from shottracer.draw import draw_shots
+    from shottracer.path import ClipShots, ShotEntry
+    a = _shot(0.5, 1.0, 0.1)
+    assert draw_shots(ClipShots([ShotEntry(a, enabled=False)], Style()), 1.0, SIZE)[..., 3].max() == 0
+
+
+def test_shots_use_the_clip_style():
+    from shottracer.draw import draw_shots, tracer_opacity
+    from shottracer.path import ClipShots, ShotEntry
+    a = _shot(0.5, 1.0, 0.1)
+    c = ClipShots([ShotEntry(a)], Style(hold=0.0, fade=0.2))
+    assert draw_shots(c, 1.3, SIZE)[..., 3].max() == 0

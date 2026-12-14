@@ -17,6 +17,7 @@ from shottracer.arc import fit_path  # noqa: E402
 from shottracer.draw import draw_frame  # noqa: E402
 from shottracer.probe import probe  # noqa: E402
 from shottracer.proxy import iter_proxy  # noqa: E402
+from shottracer.path import ClipShots, ShotEntry  # noqa: E402
 from shottracer.render import export  # noqa: E402
 from shottracer.track import track  # noqa: E402
 
@@ -68,7 +69,7 @@ def main():
     print(f"contact sheet: exports/{name}-sheet.png")
     if not a.no_export:
         t = time.time()
-        out = export(info, path, f"exports/{name}-traced.mp4")
+        out = export(info, ClipShots([ShotEntry(path)], path.style), f"exports/{name}-traced.mp4")
         print(f"export: {out} in {time.time() - t:.1f}s")
 
 
