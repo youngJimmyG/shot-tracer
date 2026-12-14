@@ -1,0 +1,80 @@
+"""Draw the tracer for one moment in time onto a transparent canvas."""
+import cairocffi as cairo
+import cv2
+import numpy as np
+
+from .path import ShotPath
+
+FADE_PORTION = 0.4   # oldest part of the line that fades out
+FADE_MIN = 0.25      # opacity at the very start of the line
+
+
+def _rgb(hex_color: str) -> tuple[float, float, float]:
+    h = hex_color.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
+
+
+def visible_polyline(path: ShotPath, t: float) -> list[tuple[float, float]]:
+    """Normalized points of the line as drawn at time t, ending at the ball."""
+    pts = path.points
+    if not pts or t < path.start_t:
+        return []
+    out = [(q.x, q.y) for q in pts if q.t <= t]
+    nxt = next((q for q in pts if q.t > t), None)
+    if out and nxt is not None:
+        prev = next(q for q in reversed(pts) if q.t <= t)
+        u = (t - prev.t) / (nxt.t - prev.t)
+        out.append((prev.x + u * (nxt.x - prev.x), prev.y + u * (nxt.y - prev.y)))
+    return out
+
+
+def _stroke(size, poly, width, rgb, fade=True, scale=1.0):
+    w, h = int(size[0] * scale), int(size[1] * scale)
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+    ctx = cairo.Context(surf)
+    ctx.set_operator(cairo.OPERATOR_SOURCE)   # overlapping joints don't double up
+    ctx.set_line_cap(cairo.LINE_CAP_ROUND)
+    ctx.set_line_join(cairo.LINE_JOIN_ROUND)
+    ctx.set_line_width(max(1.0, width * scale))
+    n = len(poly)
+    for i in range(n - 1):
+        u = i / max(1, n - 2)
+        a = FADE_MIN + (1 - FADE_MIN) * min(1.0, u / FADE_PORTION) if fade else 1.0
+        ctx.set_source_rgba(*rgb, a)
+        ctx.move_to(poly[i][0] * w, poly[i][1] * h)
+        ctx.line_to(poly[i + 1][0] * w, poly[i + 1][1] * h)
+        ctx.stroke()
+    buf = np.ndarray((h, w, 4), np.uint8, surf.get_data()).copy()   # BGRA premultiplied
+    return buf
+
+
+def draw_frame(path: ShotPath, t: float, size: tuple[int, int]) -> np.ndarray:
+    """RGBA (premultiplied) uint8 image of size (width, height) with the tracer at time t."""
+    W, H = size
+    poly = visible_polyline(path, t)
+    if len(poly) < 2:
+        return np.zeros((H, W, 4), np.uint8)
+    st = path.style
+    rgb = _rgb(st.color)
+    lw = st.width * W
+    core = _stroke(size, poly, lw, rgb)
+    hot = _stroke(size, poly, lw * 0.35, (1.0, 1.0, 1.0))           # white-hot center
+    glow_k = 3.0 if st.name == "glow" else 1.6
+    q = 0.25
+    halo = _stroke(size, poly, lw * glow_k * 2, rgb, scale=q)
+    k = int(max(3, lw * glow_k * q)) | 1
+    halo = cv2.GaussianBlur(halo, (k * 2 + 1, k * 2 + 1), 0)
+    halo = cv2.resize(halo, (W, H), interpolation=cv2.INTER_LINEAR)
+    halo = (halo.astype(np.float32) * (0.9 if st.name == "glow" else 0.5))
+    out = halo + core.astype(np.float32)
+    out = out + hot.astype(np.float32) * 0.8
+    if t < path.end_t:   # bright head on the ball while it's in flight
+        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
+        ctx = cairo.Context(surf)
+        ctx.set_source_rgba(1, 1, 1, 0.9)
+        ctx.arc(poly[-1][0] * W, poly[-1][1] * H, lw * 0.9, 0, 2 * np.pi)
+        ctx.fill()
+        out += np.ndarray((H, W, 4), np.uint8, surf.get_data()).astype(np.float32)
+    out = np.clip(out, 0, 255).astype(np.uint8)
+    out[..., :3] = np.minimum(out[..., :3], out[..., 3:4])   # keep valid premultiplied
+    return out[..., [2, 1, 0, 3]].copy()                       # BGRA → RGBA
