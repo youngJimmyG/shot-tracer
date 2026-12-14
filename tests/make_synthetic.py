@@ -69,7 +69,7 @@ def make_clip(path, *, size=(360, 640), fps=30, duration=3.0, rotation=0,
     for i in range(n):
         t = i / fps
         img = np.full((h, w, 3), (60, 50, 45), np.uint8)
-        cv2.rectangle(img, (0, int(h * 0.85)), (w, h), (90, 140, 180), -1)  # floor
+        cv2.rectangle(img, (0, int(h * 0.85)), (w, h), (120, 125, 130), -1)  # floor (neutral, not orange)
         for sx, sy in spots:
             cv2.circle(img, (int(sx * w), int(sy * h)), r, ORANGE_BGR, -1, cv2.LINE_AA)
         visible = BALL_T0 <= t <= BALL_T1 and not (gap and gap[0] <= t <= gap[1])
