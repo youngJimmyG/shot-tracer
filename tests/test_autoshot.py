@@ -54,3 +54,29 @@ def test_no_stall_keeps_everything():
     flight = [(3.0 + k / 24, 0.45 - 0.004 * k, 0.40 + 0.017 * k, 0.03) for k in range(6)]
     after = [Observation(3.25 + k / 24, 0.45 - 0.004 * (6 + k), 0.40 + 0.017 * (6 + k)) for k in range(4)]
     assert len(cut_at_net(flight, after)) == 4
+
+
+def test_tracer_starts_at_the_release_not_during_the_shooting_motion():
+    from shottracer.autoshot import cut_at_release
+    from shottracer.track import Observation
+
+    def flight_xy(t):              # free flight after the release at t = 1.0
+        u = t - 1.0
+        return 0.6 - 0.05 * u, 0.4 - 1.6 * u + 1.2 * u * u
+    flight = [(1.0 + k / 24, *flight_xy(1.0 + k / 24), 0.03) for k in range(1, 9)]
+    on_curve = [Observation(1.0, *flight_xy(1.0)), Observation(1.0 - 1 / 24, *flight_xy(1.0 - 1 / 24))]
+    in_hands = [Observation(1.0 - k / 24, 0.6, 0.47 + 0.02 * k) for k in range(2, 6)]   # slower, lower
+    kept = cut_at_release(flight, sorted(on_curve + in_hands, key=lambda o: o.t))
+    assert [round(o.t, 4) for o in kept] == [round(1.0 - 1 / 24, 4), 1.0]
+
+
+def test_release_cut_keeps_points_that_follow_the_flight():
+    from shottracer.autoshot import cut_at_release
+    from shottracer.track import Observation
+
+    def xy(t):
+        u = t - 1.0
+        return 0.6 - 0.05 * u, 0.4 - 1.6 * u + 1.2 * u * u
+    flight = [(1.0 + k / 24, *xy(1.0 + k / 24), 0.03) for k in range(1, 9)]
+    before = [Observation(1.0 - k / 24, *xy(1.0 - k / 24)) for k in range(3, -1, -1)]
+    assert len(cut_at_release(flight, before)) == 4

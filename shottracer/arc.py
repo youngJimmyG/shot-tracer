@@ -90,10 +90,9 @@ def fit_path(obs: list[Observation], fps: float, extend: float = EXTEND_AFTER) -
         else:
             x, y = _fill(ts, xs, ys, t)
             src = "fitted"
-        if not (-MARGIN <= x <= 1 + MARGIN and -MARGIN <= y <= 1 + MARGIN):
-            if t > t_last:
-                break
-            continue
+        if t > t_last and not (-MARGIN <= x <= 1 + MARGIN and -MARGIN <= y <= 1 + MARGIN):
+            break           # extension ran out of the picture: stop. Inside the flight, points
+                            # above the frame stay (a high arc goes out over the top and back)
         pts.append(PathPoint(round(float(t), 6), x, y, src))
     if not pts:
         return ShotPath(start_t=float(t_start), end_t=float(t_last), points=[])

@@ -70,3 +70,19 @@ def test_short_gap_does_not_split_a_flight():
 def test_flight_properties():
     f = pick_shots(link_flights(frames(arc(1.0))))[0]
     assert abs(f.start_t - 1.0) < 1e-6 and abs(f.end_t - 2.0) < 1e-6 and abs(f.top - 0.2) < 0.01
+
+
+def test_ball_leaving_the_top_of_the_frame_is_one_shot():
+    # rises out of the top (y < 0 isn't seen), comes back down into the frame to the rim
+    full = arc(1.0, dur=1.6, x0=0.62, x1=0.45, y0=0.4, top=-0.25, y1=0.25)
+    seen = [(t, x, y) for t, x, y in full if y >= 0.02]
+    shots = pick_shots(link_flights(frames(seen)))
+    assert len(shots) == 1
+    assert abs(shots[0].start_t - seen[0][0]) < 1e-6 and abs(shots[0].end_t - seen[-1][0]) < 1e-6
+
+
+def test_two_different_balls_at_the_top_far_apart_in_time_stay_separate():
+    a = [(1.0 + k / FPS, 0.6, 0.3 - 0.05 * k) for k in range(6)]          # leaves the top
+    b = [(4.0 + k / FPS, 0.5, 0.02 + 0.03 * k) for k in range(10)]        # 3 s later, comes in
+    flights = [f for f in link_flights(frames(a, b)) if len(f.points) >= 5]
+    assert len(flights) == 2

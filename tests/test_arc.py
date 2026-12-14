@@ -116,3 +116,19 @@ def test_last_points_are_never_dropped_as_outliers():
     obs.append(Observation(round(1.5 + 2 / FPS, 6), x + 0.004, y + 0.02))
     p = fit_path(obs, fps=FPS, extend=0)
     assert abs(p.end_t - obs[-1].t) < 1e-6
+
+
+def test_path_goes_over_the_top_of_the_frame_and_back():
+    # the ball is out of view above the frame between 1.0 and 1.5 s: the path keeps its arc
+    # there (y < 0, clipped when drawn) instead of jumping straight from exit to re-entry
+    def xy(t):
+        u = t - 0.5                        # peaks at y ≈ -0.28, above the frame
+        return 0.6 - 0.1 * u, 0.5 - 2.5 * u + 2.0 * u * u
+    obs = [Observation(round(0.5 + k / FPS, 6), *xy(0.5 + k / FPS)) for k in range(37)]
+    obs = [o for o in obs if o.y >= 0.0]
+    p = fit_path(obs, fps=FPS, extend=0)
+    gap = [q for q in p.points if q.y < 0]
+    assert gap, "no points above the frame"
+    ys = np.array([q.y for q in p.points])
+    assert min(ys) < -0.2                               # follows the arc up out of view
+    assert np.allclose(np.diff([q.t for q in p.points]), 1 / FPS, atol=1e-6)   # no skipped stretch

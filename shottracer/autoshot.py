@@ -38,6 +38,28 @@ def cut_at_net(flight_points, after: list[Observation]) -> list[Observation]:
     return kept
 
 
+RELEASE_TOL = 0.02     # fraction of frame: off the flight curve by more = still in the hands
+
+
+def cut_at_release(flight_points, before: list[Observation]) -> list[Observation]:
+    """Of the tracked points before the flight, keep only those still on the flight's curve
+    (walking back from the flight). The first one that strays is the ball in the shooter's
+    hands, so the tracer starts at the release, not during the shooting motion."""
+    pts = flight_points[:8]
+    if len(pts) < 3 or not before:
+        return before
+    ts = np.array([p[0] for p in pts])
+    deg = 2 if len(pts) >= 4 else 1
+    cx = np.polyfit(ts, [p[1] for p in pts], deg)
+    cy = np.polyfit(ts, [p[2] for p in pts], deg)
+    kept: list[Observation] = []
+    for o in sorted(before, key=lambda o: -o.t):
+        if np.hypot(o.x - np.polyval(cx, o.t), o.y - np.polyval(cy, o.t)) > RELEASE_TOL:
+            break
+        kept.append(o)
+    return sorted(kept, key=lambda o: o.t)
+
+
 def trace_shot(info: ClipInfo, flight: Flight) -> ShotPath:
     W, _ = proxy_size(info, TRACK_EDGE)
     t0, x0, y0, w0 = flight.points[0]
@@ -48,7 +70,7 @@ def trace_shot(info: ClipInfo, flight: Flight) -> ShotPath:
                   long_edge=TRACK_EDGE, seed_r=max(2.0, w1 * W / 2))
     # the detector's own points win; the tracker only adds what lies outside the flight
     obs = [Observation(t, x, y) for t, x, y, _ in flight.points]
-    obs += [o for o in before if o.t < t0 - 1e-3]
+    obs += cut_at_release(flight.points, [o for o in before if o.t < t0 - 1e-3])
     obs += cut_at_net(flight.points, [o for o in after if o.t > t1 + 1e-3])
     obs.sort(key=lambda o: o.t)
     return fit_path(obs, fps=info.avg_fps or 30, extend=0.0)
