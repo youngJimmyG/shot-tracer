@@ -9,7 +9,13 @@ ffmpeg -hide_banner -filters 2>/dev/null | grep -q " zscale " || echo "warning: 
 
 if [[ ! -d .venv ]]; then
   python3 -m venv .venv
-  .venv/bin/pip install -q -r requirements.txt
+fi
+.venv/bin/pip install -q -r requirements.txt   # quick when nothing changed
+
+# ball detector weights (Ultralytics' official release), fetched once
+if [[ ! -f yolo11s.pt ]]; then
+  echo "Downloading the ball detector (yolo11s, ~19 MB)…"
+  .venv/bin/python -c "from ultralytics import YOLO; YOLO('yolo11s.pt')"
 fi
 
 if [[ ! -f certs/cert.pem ]]; then
