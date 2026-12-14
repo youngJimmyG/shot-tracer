@@ -55,6 +55,91 @@ def _focal_35mm(data: dict) -> float | None:
     return None
 
 
+FOCAL_KEY = b"com.apple.quicktime.camera.focal_length.35mm_equivalent"
+
+
+def _moov(path: str, limit: int = 64 << 20) -> bytes:
+    """The file's moov box (the index, where the iPhone puts its camera details)."""
+    with open(path, "rb") as fh:
+        while True:
+            head = fh.read(8)
+            if len(head) < 8:
+                return b""
+            size, kind = int.from_bytes(head[:4], "big"), head[4:]
+            if size == 1:
+                size = int.from_bytes(fh.read(8), "big")
+                body = size - 16
+            else:
+                body = size - 8
+            if size == 0 or body < 0:
+                return b""
+            if kind == b"moov":
+                return fh.read(min(body, limit))
+            fh.seek(body, 1)
+
+
+def _mov_focal_35mm(path: str) -> float | None:
+    """The iPhone's lens focal length (35 mm equivalent), from the video track's keys/ilst."""
+    try:
+        moov = _moov(path)
+    except OSError:
+        return None
+    i = moov.find(FOCAL_KEY)
+    if i < 0:
+        return None
+    k = moov.rfind(b"keys", 0, i)
+    if k < 0:
+        return None
+    count = int.from_bytes(moov[k + 8:k + 12], "big")
+    pos, index = k + 12, None
+    for n in range(1, count + 1):
+        ln = int.from_bytes(moov[pos:pos + 4], "big")
+        if moov[pos + 8:pos + ln] == FOCAL_KEY:
+            index = n
+        pos += ln
+    il = moov.find(b"ilst", pos - 4)
+    if index is None or il < 0:
+        return None
+    end = il - 4 + int.from_bytes(moov[il - 4:il], "big")
+    pos = il + 4
+    while pos + 8 <= end:
+        ln = int.from_bytes(moov[pos:pos + 4], "big")
+        if ln < 8:
+            break
+        if int.from_bytes(moov[pos + 4:pos + 8], "big") == index and moov[pos + 12:pos + 16] == b"data":
+            kind = int.from_bytes(moov[pos + 17:pos + 20], "big")
+            raw = moov[pos + 24:pos + ln]
+            if kind in (21, 22) and 1 <= len(raw) <= 8:       # big-endian signed / unsigned int
+                return float(int.from_bytes(raw, "big", signed=kind == 21))
+            if kind == 23 and len(raw) == 4:                   # float32
+                import struct
+                return float(struct.unpack(">f", raw)[0])
+            if kind == 1:                                      # text
+                try:
+                    return float(raw.decode())
+                except ValueError:
+                    return None
+            return None
+        pos += ln
+    return None
+
+
+PHOTO_LONG_MM = 34.6   # long edge of the 4:3 frame on a 43.27 mm (35 mm film) diagonal
+VIDEO_CROP = 1.2       # iPhone video (stabilized 16:9) is cropped in this much from the photo view
+DEFAULT_35MM = 24.0    # the 1× main camera, when a clip doesn't say which lens
+
+
+def video_focal_px(focal_35mm: float, size: tuple[int, int]) -> float:
+    """Lens focal length in pixels for an iPhone video picture of this size. The phone tags the
+    lens's photo 35 mm equivalent; the video frame is a cropped part of that photo view.
+    Checked against a shot Michael knows was past the 23.75 ft NBA line."""
+    return focal_35mm / PHOTO_LONG_MM * max(size) * VIDEO_CROP
+
+
+def focal_px(info: "ClipInfo", size: tuple[int, int]) -> float:
+    return video_focal_px(info.focal_35mm or DEFAULT_35MM, size)
+
+
 def probe(path: str) -> ClipInfo:
     r = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_streams",
@@ -76,4 +161,4 @@ def probe(path: str) -> ClipInfo:
         rotation=rot, duration=dur, avg_fps=fps, hdr=trc in HDR_TRANSFERS,
         color_transfer=trc, color_primaries=s.get("color_primaries", "unknown"),
         color_space=s.get("color_space", "unknown"), pix_fmt=s.get("pix_fmt", ""),
-        focal_35mm=_focal_35mm(data))
+        focal_35mm=_focal_35mm(data) or _mov_focal_35mm(str(path)))

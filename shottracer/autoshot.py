@@ -2,7 +2,8 @@
 import numpy as np
 
 from .arc import fit_path
-from .path import ShotPath
+from .path import ShotPath, ShotStats
+from .probe import focal_px
 from .probe import ClipInfo
 from .proxy import proxy_size
 from .shots import Flight
@@ -74,3 +75,31 @@ def trace_shot(info: ClipInfo, flight: Flight) -> ShotPath:
     obs += cut_at_net(flight.points, [o for o in after if o.t > t1 + 1e-3])
     obs.sort(key=lambda o: o.t)
     return fit_path(obs, fps=info.avg_fps or 30, extend=0.0)
+
+
+AFTER_SECONDS = 0.6     # how long to follow the ball past the rim to tell a bucket from a miss
+
+
+def shot_stats(info: ClipInfo, flight: Flight, path: ShotPath, pose_model, frames=None) -> ShotStats | None:
+    """Measure a traced shot. Never raises: whatever can't be measured is left out."""
+    from .shooter import find_shooter
+    from .stats import measure
+    if not path.points:
+        return None
+    try:
+        W, H = proxy_size(info, TRACK_EDGE)
+        end = path.points[-1]
+        w_end = flight.points[-1][3]
+        after = track(info, end.t, (end.x, end.y), max_seconds=AFTER_SECONDS, long_edge=TRACK_EDGE,
+                      seed_r=max(2.0, w_end * W / 2))
+        after = [o for o in after if o.t > end.t + 1e-3]
+        ankles = None
+        if pose_model is not None:
+            try:
+                rel = path.points[0]
+                ankles = find_shooter(info, path.start_t, (rel.x, rel.y), pose_model)
+            except Exception:                      # noqa: BLE001 — a pose failure only costs jump/distance
+                ankles = None
+        return measure(path, flight.points, ankles, after, (W, H), focal_px(info, (W, H)), frames)
+    except Exception:                              # noqa: BLE001 — stats are extras; never break a scan
+        return None

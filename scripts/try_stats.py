@@ -1,88 +1,62 @@
-"""Measure shot stats on a real clip and save pictures to check them.
+"""Measure shot stats on a real clip and print them, with a picture per shot to check.
 
-    python3 scripts/try_stats.py CLIP [--dets saved_detections.json] [--calib-only]
+    python3 scripts/try_stats.py CLIP [--dets saved_detections.json]
 
 --dets reuses detector boxes saved earlier ([{"t", "dets": [[x, y, w, conf], ...]}]) instead of
-running the ball model. --calib-only stops after drawing the fitted court over each shot.
+running the ball model.
 """
 import argparse
 import json
 import os
 import sys
-import time
 
 import cv2
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from shottracer.autoshot import trace_shot  # noqa: E402
+from shottracer.autoshot import shot_stats, trace_shot  # noqa: E402
 from shottracer.ball_model import FrameDets, scan, yolo_model  # noqa: E402
-from shottracer.calibrate import calibrate, line_mask  # noqa: E402
-from shottracer.court import COURTS  # noqa: E402
+from shottracer.draw import draw_shots  # noqa: E402
+from shottracer.path import ClipShots, ShotEntry  # noqa: E402
 from shottracer.probe import probe  # noqa: E402
 from shottracer.proxy import iter_proxy  # noqa: E402
+from shottracer.shooter import yolo_pose_model  # noqa: E402
 from shottracer.shots import link_flights, pick_shots  # noqa: E402
-
-EDGE = 960
-
-
-def shot_frames(info, path, every=3):
-    fr = [f.image for f in iter_proxy(info, long_edge=EDGE, t0=max(0, path.start_t - 0.5),
-                                      t1=path.end_t + 0.3)]
-    return fr[::every]
-
-
-def focal_px(info, size):
-    return None if not info.focal_35mm else info.focal_35mm / 36.0 * max(size)
-
-
-def draw_court(img, cal):
-    out = img.copy()
-    for ln in COURTS[cal.court].lines:
-        P = ln[cal.camera.depth(ln) > 1]
-        if len(P) < 2:
-            continue
-        px = np.round(cal.camera.project(P)).astype(np.int32)
-        cv2.polylines(out, [px], False, (0, 255, 255), 2, cv2.LINE_AA)
-    return out
+from shottracer.stats import label  # noqa: E402
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("clip")
     ap.add_argument("--dets")
-    ap.add_argument("--calib-only", action="store_true")
     ap.add_argument("--out", default="samples/out")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     info = probe(a.clip)
+    print(f"lens: {info.focal_35mm or 'unknown (using 1x main camera)'} mm")
     if a.dets:
         frames = [FrameDets(x["t"], [tuple(b) for b in x["dets"]]) for x in json.load(open(a.dets))]
     else:
         frames = scan(info, yolo_model())
-    stem = os.path.splitext(os.path.basename(a.clip))[0]
-    tiles = []
+    pose = yolo_pose_model()
+    entries = []
     for i, fl in enumerate(pick_shots(link_flights(frames))):
         path = trace_shot(info, fl)
-        fr = shot_frames(info, path)
-        H, W = fr[0].shape[:2]
-        rim = (path.points[-1].x * W, path.points[-1].y * H)
-        t0 = time.time()
-        cal = calibrate(fr, rim, focal_px(info, (W, H)))
-        dt = time.time() - t0
-        bg = np.median(np.stack(fr), axis=0).astype(np.uint8)
-        if cal is None:
-            print(f"shot {i + 1}: no court found ({dt:.1f}s)")
-            img = bg.copy()
-            img[line_mask(bg) > 0] = (0, 0, 255)
-        else:
-            print(f"shot {i + 1}: {cal.court}, {cal.matched} lines, err {cal.error_px:.1f}px, "
-                  f"camera at {np.round(cal.camera.center, 1)} ft, f {cal.camera.K[0, 0]:.0f}px ({dt:.1f}s)")
-            img = draw_court(bg, cal)
-        cv2.circle(img, (int(rim[0]), int(rim[1])), 8, (255, 0, 255), 2)
-        tiles.append(cv2.resize(img, (W // 2, H // 2)))
+        st = shot_stats(info, fl, path, pose, frames)
+        entries.append(ShotEntry(path, True, st))
+        print(f"shot {i + 1} ({path.start_t:.2f}–{path.end_t:.2f}s):", label(st) if st else "no stats")
+    clip = ClipShots(entries)
+    tiles = []
+    for e in entries:
+        t = e.path.end_t + 0.2
+        f = next(iter_proxy(info, long_edge=540, t0=t, t1=t + 0.1))
+        img = f.image.copy()
+        h, w = img.shape[:2]
+        ov = draw_shots(clip, f.t, (w, h)).astype(np.float32) / 255
+        tiles.append((ov[..., 2::-1] * 255 + img * (1 - ov[..., 3:4])).astype(np.uint8))
     if tiles:
-        cv2.imwrite(os.path.join(a.out, f"calib_{stem}.png"), np.hstack(tiles))
+        stem = os.path.splitext(os.path.basename(a.clip))[0]
+        cv2.imwrite(os.path.join(a.out, f"stats_{stem}.png"), np.hstack(tiles))
 
 
 if __name__ == "__main__":

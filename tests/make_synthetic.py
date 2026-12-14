@@ -164,8 +164,8 @@ class Shot3D:
         if s <= self.T or not self.bucket:
             if not self.bucket and s > self.T:                       # hits the front rim, bounces up and back
                 b = s - self.T
-                xy = self.rel_xy + self.u * (self.v * np.cos(th) * self.T - 2.0 * b)
-                return np.array([xy[0], xy[1], RIM[2] + 6.0 * b - 0.5 * G_FT * b * b])
+                xy = self.rel_xy + self.u * (self.v * np.cos(th) * self.T - 4.0 * b)
+                return np.array([xy[0], xy[1], RIM[2] + 10.0 * b - 0.5 * G_FT * b * b])
             xy = self.rel_xy + self.u * self.v * np.cos(th) * s
             return np.array([xy[0], xy[1], self.release_h + self.v * np.sin(th) * s - 0.5 * G_FT * s * s])
         b = s - self.T                                               # through the net, slowed, then falls
