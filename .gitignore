@@ -3,3 +3,7 @@ __pycache__/
 *.log
 uploads/
 exports/
+samples/
+*.mov
+*.MOV
+*.mp4

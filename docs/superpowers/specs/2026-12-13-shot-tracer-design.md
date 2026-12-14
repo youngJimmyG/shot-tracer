@@ -20,7 +20,7 @@ Add a TV-broadcast-style shot tracer (a glowing line that follows the ball's fli
 - Accounts, sharing, or hosting for other users.
 - Live or real-time tracing while recording.
 - Shot stats (speed, distance, carry) — maybe later.
-- Multiple shots per clip in v1 (one tracer per clip).
+- Multiple shots per clip in v1 (one tracer per clip). Michael confirmed 2026-12-13; an "Add another shot" button may come later.
 
 ## Anti-goals (a failure even if it "works")
 
@@ -83,6 +83,10 @@ Michael picked A to start, with a move to B once it's ready.
 - Exact model choice and tracking thresholds, tuned on Michael's real clips.
 - Upload size handling for long or 4K slo-mo clips.
 
-## Open for Michael
+## Sample clips
 
-- A few sample clips (one per sport) to tune tracking against.
+Basketball samples are on the Mac in `samples/basketball/` (not in Git):
+- `hoop-01-ground-cam-4k60-hdr.mov`: raw iPhone, 3840x2160 HEVC 10-bit HLG, rotation -90 (displays vertical), 60fps (variable), low floor camera; ball flies away from camera through bright lights and haze.
+- `hoop-02-edit-shooting-machine-24fps.mov`: edited piece, 1080x1920 SDR, 24fps; ends with shooting-machine reps with several balls in frame.
+
+Still needed: football and golf clips.
