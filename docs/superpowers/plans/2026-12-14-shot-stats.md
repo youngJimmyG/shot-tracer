@@ -285,7 +285,7 @@ class ShotStats:
 
 - [ ] **Step 1: Failing test.** PUT a v3 body with `show_stats: false` and stats. GET returns both unchanged.
 - [ ] **Step 2: Run.** Expected: FAIL only if the server drops fields. If it passes straight away, the test pins Task 2's behaviour; ledger that.
-- [ ] **Step 3: Implement.** A "Stats" toggle next to Broadcast/Glow, plus canvas pills in `drawShot` mirroring `stats_draw.py` (same times, labels, colors, ≈). Labels come from a JS `label()` matching Python's.
+- [ ] **Step 3: Implement.** A "Stats" toggle next to Broadcast/Glow, plus canvas pills in `drawShot` mirroring `stats_draw.py` (same times, labels, colors). Labels come from a JS `label()` matching Python's.
 - [ ] **Step 4: Run** `pytest -q`. Then load the page in a headless browser on the synthetic court clip and screenshot at release+0.1 and rim+0.1. Expected: pills match the export frame.
 - [ ] **Step 5: Commit** `"Phone UI: stats switch and live stat pills"`
 
@@ -299,7 +299,7 @@ class ShotStats:
 - [ ] **Step 1:** Run the full pipeline (fake pose disabled, real `yolo11s-pose.pt`) on hoop-04 and IMG_3966. Write contact sheets to `samples/out/`.
   - Expected: hoop-04 distance > 23 ft and result Bucket. IMG_3966 gives 3 Buckets with distances within 2 ft of each other.
   - If not, use systematic-debugging and record rulings.
-- [ ] **Step 2:** README: stats section, accuracy, the ≈ meaning, and pose weights.
+- [ ] **Step 2:** README: stats section, accuracy, and pose weights.
 - [ ] **Step 3: Commit** `"Stats: real-clip check script and README"`
 
 ---
