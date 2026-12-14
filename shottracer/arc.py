@@ -14,6 +14,7 @@ MIN_OBS = 4
 MARGIN = 0.1         # path may run this far outside the frame before it is cut
 SMOOTH_WIN = 0.4     # ± seconds of detections used to smooth each point
 FILL_WIN = 0.35      # seconds of flight on each side of a gap used to fill it
+KEEP_LAST = 2       # final detections are never treated as outliers
 OUTLIER = 0.012      # fraction of frame: a detection this far off its neighbors is dropped
 
 
@@ -34,7 +35,7 @@ def _local_fit(ts, xs, ys, t, win, min_pts=4):
 
 def _drop_outliers(ts, xs, ys):
     keep = np.ones(len(ts), bool)
-    for i in range(len(ts)):
+    for i in range(len(ts) - KEEP_LAST):     # the last points are where the ball ended: keep them
         others = keep.copy()
         others[i] = False
         if others.sum() < 3:
@@ -62,7 +63,7 @@ def _fill(ts, xs, ys, t):
     return float(np.polyval(cx, t)), float(np.polyval(cy, t))
 
 
-def fit_path(obs: list[Observation], fps: float) -> ShotPath:
+def fit_path(obs: list[Observation], fps: float, extend: float = EXTEND_AFTER) -> ShotPath:
     if len(obs) < MIN_OBS:
         return ShotPath(start_t=obs[0].t if obs else 0.0, end_t=obs[-1].t if obs else 0.0, points=[])
     ts = np.array([o.t for o in obs])
@@ -72,7 +73,7 @@ def fit_path(obs: list[Observation], fps: float) -> ShotPath:
     ts, xs, ys = ts[keep], xs[keep], ys[keep]
     dt = 1.0 / fps
     t_start, t_last = ts[0], ts[-1]
-    grid = t_start + dt * np.arange(int(np.floor((t_last + EXTEND_AFTER - t_start) / dt + 1e-6)) + 1)
+    grid = t_start + dt * np.arange(int(np.floor((t_last + extend - t_start) / dt + 1e-6)) + 1)
     tail = ts >= t_last - FILL_WIN          # one curve for everything past the last sighting
     tdeg = 2 if tail.sum() >= 4 else 1
     tcx, tcy = np.polyfit(ts[tail], xs[tail], tdeg), np.polyfit(ts[tail], ys[tail], tdeg)

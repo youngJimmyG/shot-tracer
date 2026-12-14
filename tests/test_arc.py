@@ -102,3 +102,17 @@ def test_gap_fill_uses_only_nearby_flight():
     p = fit_path(obs, fps=FPS)
     gap = [q for q in p.points if 1.05 < q.t < 1.25]
     assert gap and max(abs(q.y - truth_xy(q.t)[1]) for q in gap) < 0.01
+
+
+def test_fit_path_without_extension_ends_at_last_sighting():
+    obs = _obs(t1=1.5)
+    assert abs(fit_path(obs, fps=FPS, extend=0).end_t - obs[-1].t) < 1e-6
+
+
+def test_last_points_are_never_dropped_as_outliers():
+    # the ball stalls in the net at the very end: that point is the rim, keep it
+    obs = _obs(t1=1.5)
+    x, y = truth_xy(1.5)
+    obs.append(Observation(round(1.5 + 2 / FPS, 6), x + 0.004, y + 0.02))
+    p = fit_path(obs, fps=FPS, extend=0)
+    assert abs(p.end_t - obs[-1].t) < 1e-6

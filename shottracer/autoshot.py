@@ -1,0 +1,54 @@
+"""Turn a detected flight into a finished tracer path: back to the release, on to the rim."""
+import numpy as np
+
+from .arc import fit_path
+from .path import ShotPath
+from .probe import ClipInfo
+from .proxy import proxy_size
+from .shots import Flight
+from .track import Observation, track
+
+TRACK_EDGE = 960
+BACK_SECONDS = 1.0      # how far before the first detection to look for the release
+FWD_SECONDS = 1.5       # how far after the last detection to look for the rim
+
+
+STALL = 0.35           # a step under this share of the flight's speed = caught by the net
+
+
+def cut_at_net(flight_points, after: list[Observation]) -> list[Observation]:
+    """Keep the tracked points after the flight up to where the ball suddenly slows down:
+    that's the net catching it at the rim. Anything later is the ball dropping out."""
+    pts = [(t, x, y) for t, x, y, _ in flight_points[-6:]]
+    speeds = [np.hypot(b[1] - a[1], b[2] - a[2]) / (b[0] - a[0])
+              for a, b in zip(pts, pts[1:]) if b[0] > a[0]]
+    if not speeds:
+        return after
+    flight_speed = float(np.median(speeds))
+    kept: list[Observation] = []
+    last = pts[-1]
+    for o in after:
+        dt = o.t - last[0]
+        if dt <= 0:
+            continue
+        kept.append(o)
+        if np.hypot(o.x - last[1], o.y - last[2]) / dt < STALL * flight_speed:
+            break
+        last = (o.t, o.x, o.y)
+    return kept
+
+
+def trace_shot(info: ClipInfo, flight: Flight) -> ShotPath:
+    W, _ = proxy_size(info, TRACK_EDGE)
+    t0, x0, y0, w0 = flight.points[0]
+    t1, x1, y1, w1 = flight.points[-1]
+    before = track(info, t0, (x0, y0), backward=True, max_seconds=BACK_SECONDS,
+                   long_edge=TRACK_EDGE, seed_r=max(2.0, w0 * W / 2))
+    after = track(info, t1, (x1, y1), max_seconds=FWD_SECONDS,
+                  long_edge=TRACK_EDGE, seed_r=max(2.0, w1 * W / 2))
+    # the detector's own points win; the tracker only adds what lies outside the flight
+    obs = [Observation(t, x, y) for t, x, y, _ in flight.points]
+    obs += [o for o in before if o.t < t0 - 1e-3]
+    obs += cut_at_net(flight.points, [o for o in after if o.t > t1 + 1e-3])
+    obs.sort(key=lambda o: o.t)
+    return fit_path(obs, fps=info.avg_fps or 30, extend=0.0)

@@ -78,3 +78,10 @@ def test_step_must_match_the_flight_in_direction_and_length():
     assert not consistent_step(50, 55, 10, 11)       # jumped 5x too far (onto a hand)
     assert not consistent_step(1, 1, 10, 11)         # barely moved while flight says it should
     assert consistent_step(1, 0, 0.5, 0.3)           # tiny steps: too small to judge
+
+
+def test_track_backward_reaches_the_release(sdr_clip):
+    obs = track(probe(sdr_clip.path), 1.2, sdr_clip.truth_at(1.2), backward=True, max_seconds=1.5)
+    assert min(o.t for o in obs) <= 0.55
+    assert max_error(obs, sdr_clip.truth) < 0.02
+    assert [o.t for o in obs] == sorted(o.t for o in obs)

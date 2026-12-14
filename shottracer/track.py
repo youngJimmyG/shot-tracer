@@ -86,23 +86,35 @@ def _seed(det, img, prev, sx, sy, W, learn):
 
 def track(info: ClipInfo, seed_t: float, seed_xy: tuple[float, float],
           detector: Detector | None = None, max_seconds: float = 4.0,
-          long_edge: int = 960) -> list[Observation]:
+          long_edge: int = 960, backward: bool = False,
+          seed_r: float | None = None) -> list[Observation]:
+    """Follow the ball from (seed_t, seed_xy): forward in time, or backward toward the
+    release. seed_r (proxy px) says how big the ball is when a detector, not a tap, found it."""
     learn = detector is None          # default: find the ball by orange, then by its own color
     det = detector or BlobDetector()
     hist: list[tuple[float, float, float]] = []
     prev = None
     W = H = None
-    start = max(0.0, seed_t - 0.25)
-    for f in iter_proxy(info, long_edge=long_edge, t0=start, t1=seed_t + max_seconds):
+    half = 0.5 / max(info.avg_fps, 1)
+    if backward:
+        frames = list(iter_proxy(info, long_edge=long_edge, t0=max(0.0, seed_t - max_seconds),
+                                 t1=seed_t + 0.25))
+        frames = [f for f in frames if f.t <= seed_t + 0.25][::-1]
+    else:
+        frames = iter_proxy(info, long_edge=long_edge, t0=max(0.0, seed_t - 0.25), t1=seed_t + max_seconds)
+    for f in frames:
         img = f.image
         if W is None:
             H, W = img.shape[:2]
-        if f.t < seed_t - 0.5 / max(info.avg_fps, 1):
+        if (f.t > seed_t + half) if backward else (f.t < seed_t - half):
             prev = img
             continue
         if not hist:
             sx, sy = seed_xy[0] * W, seed_xy[1] * H
-            c = _seed(det, img, prev, sx, sy, W, learn)
+            if seed_r and learn:
+                c = _seed_from_box(img, sx, sy, seed_r, W)
+            else:
+                c = _seed(det, img, prev, sx, sy, W, learn)
             if c is None:
                 return []
             hist.append((f.t, c.x, c.y))
@@ -111,10 +123,10 @@ def track(info: ClipInfo, seed_t: float, seed_xy: tuple[float, float],
                 det = ColorDetector(c.ref, require_motion=True)
             prev = img
             continue
-        if f.t - hist[-1][0] > LOST_AFTER:
+        since = abs(f.t - hist[-1][0])
+        if since > LOST_AFTER:
             break
         px, py, speed, vx, vy = _predict(hist, f.t)
-        since = f.t - hist[-1][0]
         gate = search_radius(W, len(hist), speed, since)
         # whole-frame detect: cropping to the gate can cut a merged blob and hide the merge
         med = float(np.median(radii[-5:]))  # recent size: the ball shrinks as it flies away
@@ -131,4 +143,17 @@ def track(info: ClipInfo, seed_t: float, seed_xy: tuple[float, float],
             if learn:
                 det.update(sample_matching_color(img, c.x, c.y, c.r, det.ref, det.tol))
         prev = img
+    hist.sort()
     return [Observation(t, x / W, y / H) for t, x, y in hist]
+
+
+def _seed_from_box(img, sx, sy, r, W):
+    """Seed from a detector box: learn the color inside it, take the matching blob there."""
+    ref = sample_tap_color(img, sx, sy, 0.8 * r)
+    near = [c for c in ColorDetector(ref).detect(img, None, None)
+            if np.hypot(c.x - sx, c.y - sy) <= max(2 * r, 0.02 * W) and 0.4 * r <= c.r <= 2.5 * r]
+    if not near:
+        return None
+    best = min(near, key=lambda c: np.hypot(c.x - sx, c.y - sy))
+    best.ref = ref
+    return best
