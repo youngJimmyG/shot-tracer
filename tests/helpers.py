@@ -47,3 +47,12 @@ def frame_at(path: str, t: float) -> np.ndarray:
         if best is None or abs(f.t - t) < abs(best.t - t):
             best = f
     return best.image
+
+
+def sample_path_for(clip):
+    """A ShotPath that follows the synthetic clip's ball exactly."""
+    from make_synthetic import truth_xy, BALL_T0, BALL_T1
+    from shottracer.path import PathPoint, ShotPath
+    ts = [t for t in clip.truth["all_times"] if BALL_T0 <= t <= BALL_T1]
+    pts = [PathPoint(t, *truth_xy(t), "detected") for t in ts]
+    return ShotPath(start_t=pts[0].t, end_t=pts[-1].t, points=pts)

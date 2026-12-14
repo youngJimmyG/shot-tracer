@@ -1,0 +1,58 @@
+import numpy as np
+
+from helpers import codec_tag, frame_at, sample_path_for
+from make_synthetic import truth_xy
+from shottracer.probe import probe
+from shottracer.render import export
+
+
+def test_hdr_rotated_export_keeps_format(hdr_rotated_clip, tmp_path):
+    info = probe(hdr_rotated_clip.path)
+    out = export(info, sample_path_for(hdr_rotated_clip), str(tmp_path / "o.mp4"))
+    o = probe(out)
+    assert (o.width, o.height) == (info.width, info.height) and o.rotation == 0
+    assert o.hdr and o.color_transfer == "arib-std-b67" and o.pix_fmt.endswith("10le")
+    assert abs(o.avg_fps - info.avg_fps) < 0.1
+    assert codec_tag(out) == "hvc1"
+
+
+def test_sdr_export_stays_sdr(sdr_clip, tmp_path):
+    out = export(probe(sdr_clip.path), sample_path_for(sdr_clip), str(tmp_path / "o.mp4"))
+    o = probe(out)
+    assert o.hdr is False and o.pix_fmt == "yuv420p"
+
+
+def _changed(a, b, x, y, r=5):
+    h, w = a.shape[:2]
+    cx, cy = int(x * w), int(y * h)
+    d = np.abs(a.astype(int) - b.astype(int)).max(axis=2)
+    return d[max(0, cy - r):cy + r, max(0, cx - r):cx + r].max()
+
+
+def test_tracer_lands_on_the_ball_at_the_end_of_a_vfr_clip(vfr_clip, tmp_path):
+    out = export(probe(vfr_clip.path), sample_path_for(vfr_clip), str(tmp_path / "o.mp4"))
+    t = min(vfr_clip.truth["all_times"], key=lambda v: abs(v - 1.9))
+    src, exp = frame_at(vfr_clip.path, t), frame_at(out, t)
+    assert _changed(src, exp, *truth_xy(t - 0.1)) > 60       # line drawn behind the ball
+    assert _changed(src, exp, *truth_xy(t + 0.07)) < 25      # but not ahead of it
+
+
+def test_nothing_drawn_before_release(sdr_clip, tmp_path):
+    out = export(probe(sdr_clip.path), sample_path_for(sdr_clip), str(tmp_path / "o.mp4"))
+    a, b = frame_at(sdr_clip.path, 0.3), frame_at(out, 0.3)
+    assert np.abs(a.astype(int) - b.astype(int)).max() < 25
+
+
+def test_audio_is_kept(tmp_path):
+    import subprocess
+    from make_synthetic import make_clip
+    from shottracer.path import ShotPath
+    src = tmp_path / "a.mov"
+    make_clip(str(src), duration=1.0)
+    with_audio = tmp_path / "aa.mov"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(src), "-f", "lavfi", "-i",
+                    "sine=d=1", "-c:v", "copy", "-c:a", "aac", "-shortest", str(with_audio)], check=True)
+    out = export(probe(str(with_audio)), ShotPath(start_t=0, end_t=0, points=[]), str(tmp_path / "o.mp4"))
+    streams = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
+                              "-of", "csv=p=0", out], capture_output=True, text=True).stdout.split()
+    assert "audio" in streams
