@@ -57,7 +57,7 @@ def test_upload_returns_info_and_preview(client, sdr_clip):
 def test_scan_finds_the_shot(client, sdr_clip):
     cid = _scanned(client, sdr_clip)
     shots = client.get(f"/api/clips/{cid}/shots").json()
-    assert shots["version"] == 2 and len(shots["shots"]) == 1
+    assert shots["version"] == 3 and len(shots["shots"]) == 1
     p = shots["shots"][0]["path"]
     assert p["start_t"] <= 0.55 and p["end_t"] >= 1.9
 
