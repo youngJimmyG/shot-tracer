@@ -12,7 +12,7 @@ from scipy.optimize import least_squares
 
 from .path import PathPoint, ShotPath, ShotStats
 from .probe import DEFAULT_35MM, video_focal_px
-from .shooter import AnkleTrack, ankle_rise, takeoff_feet
+from .shooter import AnkleTrack, ankle_rise, feet_at_release, takeoff_feet
 
 G = 32.17                  # ft/s²
 BALL_FT = 9.4 / 12         # ball diameter
@@ -194,7 +194,7 @@ def measure(path: ShotPath, boxes, ankles: AnkleTrack | None, after, size: tuple
     feet = takeoff_feet(ankles)
     if feet is None:
         return st
-    st.feet = feet
+    st.feet = feet_at_release(ankles) or feet          # where the pills go: by the feet as it's shot
     # distance: how far the ball travelled over the floor from release to rim (the fit pins
     # this down well), plus the ball leaving just in front of the body
     d = rim_c - fl.position(release_t)

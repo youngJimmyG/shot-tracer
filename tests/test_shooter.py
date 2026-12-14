@@ -74,3 +74,11 @@ def test_jump_measured_against_takeoff_not_a_walk_in():
     tr = pick_ankles(samples, 1.0, RELEASE_XY, (W, H))
     assert abs(ankle_rise(tr) * H - 60.0) < 3
     assert abs(takeoff_feet(tr)[1] * H - 800) < 3
+
+
+def test_feet_at_release_are_where_the_feet_are_in_the_air():
+    from shottracer.shooter import feet_at_release
+    samples = [(t, [person(300 + 100 * t, jump_y(t))]) for t in TIMES]      # drifting right
+    tr = pick_ankles(samples, 1.0, RELEASE_XY, (W, H))
+    fx, fy = feet_at_release(tr)
+    assert abs(fx * W - 400) < 4 and abs(fy * H - (800 - 60)) < 2

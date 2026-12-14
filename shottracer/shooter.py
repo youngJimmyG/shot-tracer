@@ -123,6 +123,16 @@ def takeoff_feet(track: AnkleTrack) -> tuple[float, float] | None:
     return float(m[0]), float(m[1])
 
 
+def feet_at_release(track: AnkleTrack) -> tuple[float, float] | None:
+    """Where the shooter's feet are as the ball leaves the hands (normalized)."""
+    pts = [(abs(t - track.release_t), m) for t, m in zip(track.times, track.mid) if m is not None]
+    pts = [p for p in pts if p[0] <= 0.2]
+    if not pts:
+        return None
+    m = min(pts, key=lambda p: p[0])[1]
+    return float(m[0]), float(m[1])
+
+
 def ankle_rise(track: AnkleTrack) -> float | None:
     """How far up the ankles went, as a share of the frame height, against the floor just
     before takeoff and just after landing (so walking into the shot doesn't count)."""
