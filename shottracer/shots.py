@@ -12,8 +12,11 @@ MIN_POINTS = 8
 MIN_TRAVEL = 0.12     # fraction of frame the ball must move
 MAX_TOP = 0.35        # a shot's highest point must be above this (y measured from the top)
 MAX_SHOTS = 5
-TOP_EDGE = 0.08       # a flight this close to the top of the frame may have gone out over it
-OVER_TOP_MAX = 1.5    # s: longest time a ball can be out of view above the frame
+EDGE = 0.08           # a flight this close to an edge may have gone out through it
+TOP_EDGE = EDGE
+OFF_SCREEN_MAX = 1.5  # s: longest time a ball can be out of view
+OVER_TOP_MAX = OFF_SCREEN_MAX
+JOIN_TOL = 0.12       # how far the re-entry may be from where the path says it should be
 OVER_TOP_DX = 0.35    # how far sideways it can travel while out of view
 
 
@@ -70,9 +73,36 @@ def link_flights(frames: list[FrameDets]) -> list[Flight]:
     return flights
 
 
-def join_over_top(flights: list[Flight]) -> list[Flight]:
-    """A high shot can leave through the top of the frame and come back down into it.
-    Join a flight that went out over the top with the one that comes back in."""
+def _exit_edge(f: Flight) -> str | None:
+    """Which side edge (left/right/top) a flight ran out through, if any. Never the bottom:
+    a shot doesn't leave that way."""
+    if len(f.points) < 2:
+        return None
+    (_, x0, y0, _), (_, x1, y1, _) = f.points[-min(4, len(f.points))], f.points[-1]
+    if y1 < EDGE and y1 < y0:
+        return "top"
+    if x1 < EDGE and x1 < x0:
+        return "left"
+    if x1 > 1 - EDGE and x1 > x0:
+        return "right"
+    return None
+
+
+def _predict(f: Flight, t: float) -> tuple[float, float]:
+    """Where the ball would be at t, carrying on along the end of the flight. Quadratic in
+    both axes when there are enough points: gravity bends y, a panning phone bends x."""
+    pts = f.points[-8:]
+    ts = np.array([p[0] for p in pts])
+    deg = 2 if len(pts) >= 6 else 1
+    cx = np.polyfit(ts, [p[1] for p in pts], deg)
+    cy = np.polyfit(ts, [p[2] for p in pts], deg)
+    return float(np.polyval(cx, t)), float(np.polyval(cy, t))
+
+
+def join_off_screen(flights: list[Flight]) -> list[Flight]:
+    """A ball can leave the frame through the top or a side and come back into it (a high
+    shot, or a phone panning to follow it). Join a flight that ran out of the frame with
+    the one that comes back in where its path says it should."""
     flights = sorted(flights, key=lambda f: f.start_t)
     used: set[int] = set()
     out: list[Flight] = []
@@ -81,18 +111,26 @@ def join_over_top(flights: list[Flight]) -> list[Flight]:
             continue
         cur = a
         while True:
-            _, ax, ay, _ = cur.points[-1]
-            rising = len(cur.points) >= 2 and cur.points[-1][2] < cur.points[0][2]
-            nxt = None
-            if ay < TOP_EDGE and rising:
+            edge = _exit_edge(cur)
+            nxt, best = None, None
+            if edge is not None:
+                _, ax, ay, _ = cur.points[-1]
                 for j, b in enumerate(flights):
-                    if j in used or b is cur or b is a:
+                    if j in used or j == i:
+                        continue
+                    gap = b.start_t - cur.end_t
+                    if not 0 < gap <= OFF_SCREEN_MAX:
                         continue
                     _, bx, by, _ = b.points[0]
-                    gap = b.start_t - cur.end_t
-                    if 0 < gap <= OVER_TOP_MAX and by < TOP_EDGE + 0.1 and abs(bx - ax) <= OVER_TOP_DX:
-                        nxt = j
-                        break
+                    if edge == "top":       # the over-the-top rule that already works on real clips
+                        ok = by < EDGE + 0.1 and abs(bx - ax) <= OVER_TOP_DX
+                        miss = abs(bx - ax)
+                    else:
+                        px, py = _predict(cur, b.start_t)
+                        miss = float(np.hypot(bx - px, by - py))
+                        ok = miss <= JOIN_TOL
+                    if ok and (best is None or miss < best):
+                        nxt, best = j, miss
             if nxt is None:
                 break
             used.add(nxt)
@@ -101,11 +139,14 @@ def join_over_top(flights: list[Flight]) -> list[Flight]:
     return out
 
 
+join_over_top = join_off_screen
+
+
 def is_shot(f: Flight) -> bool:
     return len(f.points) >= MIN_POINTS and f.travel > MIN_TRAVEL and f.top < MAX_TOP
 
 
 def pick_shots(flights: list[Flight], max_shots: int = MAX_SHOTS) -> list[Flight]:
-    shots = [f for f in join_over_top(flights) if is_shot(f)]
+    shots = [f for f in join_off_screen(flights) if is_shot(f)]
     shots = sorted(shots, key=lambda f: f.top)[:max_shots]     # tallest arcs win
     return sorted(shots, key=lambda f: f.start_t)

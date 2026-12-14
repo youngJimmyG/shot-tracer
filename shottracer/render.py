@@ -9,7 +9,7 @@ from typing import Callable
 import cv2
 import numpy as np
 
-from .draw import draw_shots, shot_phase
+from .draw import draw_shots, shot_phase, stats_phase
 from .path import ClipShots
 from .probe import ClipInfo
 
@@ -91,12 +91,14 @@ def export(info: ClipInfo, clip: ClipShots, out_file: str,
         empty = os.path.join(tmp, "empty.png")
         _write_png(np.zeros((size[1], size[0], 4), np.uint8), empty)
         enabled = [e.path for e in clip.shots if e.enabled]
+        stats = [e.stats for e in clip.shots if e.enabled] if clip.show_stats else []
         prev_key = None
         n = len(times)
         for i, t in enumerate(times):
             dur = (times[i + 1] - t) if i + 1 < n else max(1e-3, info.duration - t) or 1 / 30
-            key = tuple(shot_phase(p, clip.style, t) for p in enabled)
-            if all(k in ("before", "gone") for k in key):
+            phases = tuple(shot_phase(p, clip.style, t) for p in enabled)
+            key = phases + tuple(stats_phase(st, t) for st in stats)
+            if all(k in ("before", "gone") for k in phases):
                 f = empty
             elif entries and key == prev_key and not any(isinstance(k, tuple) for k in key):
                 f = entries[-1][0]

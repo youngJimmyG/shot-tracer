@@ -21,6 +21,7 @@ def client(tmp_path, monkeypatch):
     import server
     importlib.reload(server)
     monkeypatch.setattr(server, "get_model", lambda: fake_model)
+    monkeypatch.setattr(server, "get_pose_model", lambda: None)
     return TestClient(server.app)
 
 
@@ -57,7 +58,7 @@ def test_upload_returns_info_and_preview(client, sdr_clip):
 def test_scan_finds_the_shot(client, sdr_clip):
     cid = _scanned(client, sdr_clip)
     shots = client.get(f"/api/clips/{cid}/shots").json()
-    assert shots["version"] == 2 and len(shots["shots"]) == 1
+    assert shots["version"] == 3 and len(shots["shots"]) == 1
     p = shots["shots"][0]["path"]
     assert p["start_t"] <= 0.55 and p["end_t"] >= 1.9
 
@@ -111,3 +112,57 @@ def test_upload_of_non_video_is_400(client, tmp_path):
 def test_index_page_served(client):
     r = client.get("/")
     assert r.status_code == 200 and "<html" in r.text.lower()
+
+
+def test_scan_saves_stats_for_each_shot(client, monkeypatch, tmp_path):
+    import server
+    from helpers import stick_ankles
+    from make_synthetic import Shot3D, behind_shooter_camera, make_court_clip
+    from shottracer.probe import video_focal_px
+    from test_autoshot import box_model
+    p = str(tmp_path / "court.mov")
+    shot = Shot3D(feet=(6.0, 27.0), release_t=1.0)
+    truth = make_court_clip(p, [shot], [(0.0, behind_shooter_camera(f_frac=video_focal_px(24.0, (540, 960)) / 960))])
+    monkeypatch.setattr(server, "get_model", lambda: box_model)
+    monkeypatch.setattr(server, "get_pose_model", lambda: stick_ankles)
+
+    class C:
+        path = p
+    cid = _scanned(client, C)
+    shots = client.get(f"/api/clips/{cid}/shots").json()
+    st = shots["shots"][0]["stats"]
+    assert shots["show_stats"] is True
+    assert st["method"] == "ball" and abs(st["distance_ft"] - truth.shots[0].dist) <= 2.5
+    assert st["result"] == "bucket"
+
+
+def test_stats_failure_does_not_break_scan(client, sdr_clip, monkeypatch):
+    import server
+
+    def broken(img):
+        raise RuntimeError("pose model failed")
+    monkeypatch.setattr(server, "get_pose_model", lambda: broken)
+    cid = _scanned(client, sdr_clip)
+    assert len(client.get(f"/api/clips/{cid}/shots").json()["shots"]) == 1
+
+
+def test_rescan_keeps_the_stats_switch(client, sdr_clip):
+    cid = _scanned(client, sdr_clip)
+    body = client.get(f"/api/clips/{cid}/shots").json()
+    body["show_stats"] = False
+    client.put(f"/api/clips/{cid}/shots", json=body)
+    _wait(client, client.post(f"/api/clips/{cid}/scan").json()["job"])
+    assert client.get(f"/api/clips/{cid}/shots").json()["show_stats"] is False
+
+
+def test_put_shots_keeps_stats_and_switch(client, sdr_clip):
+    cid = _scanned(client, sdr_clip)
+    body = client.get(f"/api/clips/{cid}/shots").json()
+    body["show_stats"] = False
+    body["shots"][0]["stats"] = {"method": "ball", "release_t": 0.5, "apex_t": 1.2, "rim_t": 2.0,
+                                 "feet": [0.6, 0.9], "jump_in": 12.0, "distance_ft": 24.0,
+                                 "angle_deg": 50.0, "speed_mph": 20.0, "peak_ft": 15.0, "result": "bucket"}
+    r = client.put(f"/api/clips/{cid}/shots", json=body)
+    assert r.status_code == 200
+    back = client.get(f"/api/clips/{cid}/shots").json()
+    assert back["show_stats"] is False and back["shots"][0]["stats"] == body["shots"][0]["stats"]

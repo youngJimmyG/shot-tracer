@@ -10,7 +10,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
-from shottracer.autoshot import trace_shot
+from shottracer.autoshot import shot_stats, trace_shot
 from shottracer.ball_model import scan, yolo_model
 from shottracer.jobs import Jobs
 from shottracer.path import (ClipShots, ShotEntry, Style, clip_shots_from_dict, clip_shots_to_dict,
@@ -88,23 +88,41 @@ def get_model():
     return _model
 
 
+_pose = None
+
+
+def get_pose_model():
+    """The body-pose model for the shooter's feet, loaded once (tests replace this).
+    None if it can't be loaded: the shots still get traced, without jump and distance."""
+    global _pose
+    if _pose is None:
+        try:
+            from shottracer.shooter import yolo_pose_model
+            _pose = yolo_pose_model()
+        except Exception:                    # noqa: BLE001
+            return None
+    return _pose
+
+
 @app.post("/api/clips/{cid}/scan")
 def do_scan(cid: str):
     d = _dir(cid)
     info = probe(str(_source(d)))
     model = get_model()
+    pose = get_pose_model()
 
     def run(progress):
         frames = scan(info, model, progress=lambda f: progress(0.8 * f))
         flights = pick_shots(link_flights(frames))
-        old = load_clip_shots(d / "shots.json").style if (d / "shots.json").exists() else Style()
+        prev = load_clip_shots(d / "shots.json") if (d / "shots.json").exists() else None
+        old = prev.style if prev else Style()
         entries = []
         for i, fl in enumerate(flights):
             p = trace_shot(info, fl)
             if p.points:
-                entries.append(ShotEntry(p))
+                entries.append(ShotEntry(p, True, shot_stats(info, fl, p, pose, frames)))
             progress(0.8 + 0.2 * (i + 1) / max(1, len(flights)))
-        save_clip_shots(ClipShots(entries, old), d / "shots.json")
+        save_clip_shots(ClipShots(entries, old, show_stats=prev.show_stats if prev else True), d / "shots.json")
     return {"job": jobs.submit(run)}
 
 

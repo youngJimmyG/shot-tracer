@@ -24,6 +24,11 @@ if [[ ! -f yolo11s.pt ]]; then
   echo "Downloading the ball detector (yolo11s, ~19 MB)…"
   .venv/bin/python -c "from ultralytics import YOLO; YOLO('yolo11s.pt')"
 fi
+# body-pose weights (official release) for the shooter's jump and distance
+if [[ ! -f yolo11s-pose.pt ]]; then
+  echo "Downloading the body-pose model (yolo11s-pose, ~20 MB)…"
+  .venv/bin/python -c "from ultralytics import YOLO; YOLO('yolo11s-pose.pt')"
+fi
 
 if [[ ! -f certs/cert.pem ]]; then
   mkdir -p certs

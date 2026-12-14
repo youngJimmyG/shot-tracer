@@ -94,17 +94,35 @@ def draw_frame(path: ShotPath, t: float, size: tuple[int, int]) -> np.ndarray:
 
 
 def draw_shots(clip: ClipShots, t: float, size: tuple[int, int]) -> np.ndarray:
-    """Every enabled shot's tracer at time t, in the clip's style, later shots on top."""
+    """Every enabled shot's tracer at time t, in the clip's style, later shots on top, with
+    each shot's stats over its own tracer when the stats switch is on."""
+    from .stats_draw import draw_stats
     W, H = size
     out = np.zeros((H, W, 4), np.float32)
     for e in clip.shots:
         if not e.enabled:
             continue
-        img = draw_frame(dataclasses.replace(e.path, style=clip.style), t, size).astype(np.float32)
-        if img[..., 3].max() == 0:
-            continue
-        out = img + out * (1.0 - img[..., 3:4] / 255.0)        # premultiplied "over"
+        p = dataclasses.replace(e.path, style=clip.style)
+        layers = [draw_frame(p, t, size)]
+        if clip.show_stats and e.stats is not None:
+            layers.append(draw_stats(p, e.stats, clip.style, t, size))
+        for img in layers:
+            if img[..., 3].max() == 0:
+                continue
+            img = img.astype(np.float32)
+            out = img + out * (1.0 - img[..., 3:4] / 255.0)    # premultiplied "over"
     return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def stats_phase(stats, t: float):
+    """Like shot_phase, for a shot's pills: changing while one fades in, else how many show."""
+    if stats is None:
+        return 0
+    from .stats_draw import APPEAR
+    times = [stats.release_t, stats.apex_t, stats.rim_t]
+    if any(a <= t < a + APPEAR for a in times):
+        return ("appearing", t)
+    return sum(1 for a in times if t >= a)
 
 
 def shot_phase(path: ShotPath, style, t: float):

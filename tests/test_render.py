@@ -124,3 +124,18 @@ def test_export_two_shots_then_dissolve(sdr_clip, tmp_path):
     assert _changed(src, exp, *truth_xy(0.8)) > 60                 # tracer 1 visible
     src, exp = frame_at(sdr_clip.path, 2.9), frame_at(out, 2.9)
     assert np.abs(src.astype(int) - exp.astype(int)).max() < 25    # all dissolved
+
+
+def test_export_with_stats_shows_the_bucket_pill(sdr_clip, tmp_path):
+    from shottracer.path import ClipShots, ShotEntry, ShotStats, Style
+    from shottracer.stats_draw import BUCKET_RGB, stat_layout
+    p = sample_path_for(sdr_clip)
+    st = ShotStats("ball", p.start_t, (p.start_t + p.end_t) / 2, p.end_t, (0.7, 0.9), jump_in=12,
+                   distance_ft=24, angle_deg=50, speed_mph=20, peak_ft=15, result="bucket")
+    c = ClipShots([ShotEntry(p, True, st)], Style(hold=1.0, fade=0.5))
+    info = probe(sdr_clip.path)
+    out = export(info, c, str(tmp_path / "o.mp4"))
+    x, y, w, h = stat_layout(p, st, c.style, (info.width, info.height))["result"].box
+    img = frame_at(out, p.end_t + 0.4)
+    b, g, r = img[int(y + h / 2), int(x + h * 0.2)]
+    assert abs(int(r) - BUCKET_RGB[0]) < 40 and abs(int(g) - BUCKET_RGB[1]) < 40 and abs(int(b) - BUCKET_RGB[2]) < 40

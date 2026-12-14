@@ -80,3 +80,84 @@ def test_release_cut_keeps_points_that_follow_the_flight():
     flight = [(1.0 + k / 24, *xy(1.0 + k / 24), 0.03) for k in range(1, 9)]
     before = [Observation(1.0 - k / 24, *xy(1.0 - k / 24)) for k in range(3, -1, -1)]
     assert len(cut_at_release(flight, before)) == 4
+
+
+import pytest  # noqa: E402
+
+from helpers import orange_box, stick_ankles  # noqa: E402
+from make_synthetic import Shot3D, behind_shooter_camera, make_court_clip  # noqa: E402
+
+
+def box_model(img):
+    b = orange_box(img)
+    return [] if b is None else [(b[0], b[1], b[2], 0.9)]
+
+
+@pytest.fixture(scope="module")
+def court_clip(tmp_path_factory):
+    p = str(tmp_path_factory.mktemp("cs") / "court.mov")
+    shot = Shot3D(feet=(6.0, 27.0), release_t=1.0, jump_in=14.0)
+    cam = behind_shooter_camera()
+    from shottracer.probe import video_focal_px
+    # film it with the lens the app will assume (no lens metadata in the synthetic clip)
+    cam = behind_shooter_camera(f_frac=video_focal_px(24.0, (540, 960)) / 960)
+    truth = make_court_clip(p, [shot], [(0.0, cam)])
+    return p, truth
+
+
+def test_shot_stats_on_a_synthetic_court_clip(court_clip):
+    from shottracer.autoshot import shot_stats, trace_shot
+    from shottracer.ball_model import scan
+    from shottracer.probe import probe
+    from shottracer.shots import link_flights, pick_shots
+    path, truth = court_clip
+    info = probe(path)
+    frames = scan(info, box_model)
+    flights = pick_shots(link_flights(frames))
+    assert len(flights) == 1
+    p = trace_shot(info, flights[0])
+    st = shot_stats(info, flights[0], p, stick_ankles, frames)
+    s = truth.shots[0]
+    assert st is not None and st.method == "ball"
+    assert abs(st.distance_ft - s.dist) <= 2.5
+    assert abs(st.peak_ft - s.peak) <= 2.0
+    assert abs(st.angle_deg - s.angle_deg) <= 6.0
+    assert abs(st.speed_mph - s.speed_mph) <= 2.5
+    assert st.jump_in is not None and abs(st.jump_in - s.jump_in) <= 5.0
+    assert st.result == "bucket"
+
+
+def test_shot_stats_survives_a_broken_pose_model(court_clip):
+    from shottracer.autoshot import shot_stats, trace_shot
+    from shottracer.ball_model import scan
+    from shottracer.probe import probe
+    from shottracer.shots import link_flights, pick_shots
+    path, _ = court_clip
+    info = probe(path)
+    frames = scan(info, box_model)
+    fl = pick_shots(link_flights(frames))[0]
+
+    def broken(img):
+        raise RuntimeError("pose model failed")
+    st = shot_stats(info, fl, trace_shot(info, fl), broken, frames)
+    assert st is not None and st.jump_in is None and st.peak_ft is not None
+
+
+def test_flight_seen_in_the_hands_and_after_the_net_is_trimmed():
+    from shottracer.autoshot import trim_flight
+    pts = []
+    for k in range(15):                     # in the hands: rising slowly, in a straight line
+        t = k / 30
+        pts.append((t, 0.6, 0.6 - 0.15 * t, 0.05))
+    t_rel, y_rel = 0.5, 0.6 - 0.075
+    for k in range(1, 40):                  # free flight
+        s = k / 30
+        pts.append((t_rel + s, 0.6 - 0.12 * s, y_rel - 0.9 * s + 0.6 * s * s, 0.04))
+    end_t = pts[-1][0]
+    for k in range(1, 4):                   # caught by the net: barely moves
+        pts.append((end_t + k / 30, pts[-1][1], pts[-1][2] + 0.002, 0.03))
+    for k in range(1, 12):                  # then drops out and rolls away
+        pts.append((pts[-1][0] + 1 / 30, pts[-1][1] + 0.01, pts[-1][2] + 0.02, 0.03))
+    a, b = trim_flight(pts)
+    assert abs(pts[a][0] - t_rel) <= 1 / 30 + 1e-9
+    assert end_t - 1e-9 <= pts[b][0] <= end_t + 1 / 30 + 1e-9
