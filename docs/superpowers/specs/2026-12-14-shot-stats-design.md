@@ -1,6 +1,6 @@
 # Shot stats overlay + off-screen tracing — design
 
-Status: draft for Michael's approval · 2026-12-14
+Status: approved by Michael · 2026-12-14
 
 ## Why
 
@@ -16,14 +16,14 @@ For each traced shot, the export (and the phone preview) shows:
 
 | Stat | Unit | Appears at | Placed |
 |---|---|---|---|
+| Jump height | inches (`↑ 12″ jump`) | release | pill by the shooter's feet |
+| Shot distance | feet (`24 ft`) | release | pill under the jump, by the shooter's feet |
 | Launch angle | degrees (`52°`) | release | at the release point, dashed horizontal + arc mark, pill on the side away from the ball's travel |
 | Release speed | mph (`21 mph`) | release | pill under the angle |
 | Peak height | feet above the floor (`peak 16 ft`) | apex time | pill just above the apex; pinned to the top edge when the apex is off-frame |
 | Result | `Bucket` (green) / `Miss` (grey) | when the ball reaches the rim | pill beside the rim end of the tracer |
-| Jump height | inches (`↑ 12″ jump`) | after the result | pill by the shooter's feet |
-| Shot distance | feet (`24 ft`) | with the jump | pill under the jump, by the shooter's feet |
 
-- The stats show up **one at a time** in that order and fade out with that shot's tracer (same `hold`/`fade` as the tracer).
+- The stats show up **one at a time** in that order: jump, distance, angle and speed at the start of the shot (release), then peak, then the result, and fade out with that shot's tracer (same `hold`/`fade` as the tracer).
 - Layout follows mockup C as Michael approved it (mockC_all.png).
 - The tracer follows the ball off the left, right or top edge and back in. Its off-frame part is computed but only the on-frame part is drawn.
 - There's a Stats on/off switch in the phone UI, on by default. Exports respect it.
@@ -97,7 +97,7 @@ Generalize the over-the-top join to the left, right and top edges:
 - Court type picked automatically, NBA when unsure.
 - Unsure result shows no pill rather than guessing.
 - Stats switch on by default; US units only.
-- Jump and distance appear together after the result.
+- Jump and distance appear at the start of the shot, with angle and speed (Michael's change).
 - Pose model `yolo11s-pose.pt` (small model, same family as the ball detector).
 
 ## Left to the builder
