@@ -86,3 +86,55 @@ def test_two_different_balls_at_the_top_far_apart_in_time_stay_separate():
     b = [(4.0 + k / FPS, 0.5, 0.02 + 0.03 * k) for k in range(10)]        # 3 s later, comes in
     flights = [f for f in link_flights(frames(a, b)) if len(f.points) >= 5]
     assert len(flights) == 2
+
+
+from shottracer.shots import Flight, join_off_screen  # noqa: E402
+
+
+def _ballistic(t0, t1, x0, vx, y0, vy, g=1.6, ax=0.0, dt=1 / 30):
+    pts, k = [], 0
+    while t0 + k * dt <= t1 + 1e-9:
+        u = k * dt
+        pts.append((t0 + u, x0 + vx * u + 0.5 * ax * u * u, y0 + vy * u + 0.5 * g * u * u, 0.02))
+        k += 1
+    return pts
+
+
+def _split_left(shift_y=0.0, mirror=False):
+    # the phone pans with the ball, so on screen it swings out past the left edge and back
+    full = _ballistic(0.0, 1.4, 0.30, -1.4, 0.80, -1.6, ax=2.4)   # out of view 0.28–0.88 s
+    if mirror:
+        full = [(t, 1 - x, y, w) for t, x, y, w in full]
+    inside = [p for p in full if 0.0 < p[1] < 1.0 and 0.0 < p[2] < 1.0]
+    first = [p for p in inside if p[0] < 0.5]
+    second = [(t, x, y + shift_y, w) for t, x, y, w in inside if p_after(t, first)]
+    return Flight(first), Flight(second)
+
+
+def p_after(t, first):
+    return t > first[-1][0] + 1e-9
+
+
+def test_ball_leaving_the_left_edge_and_returning_is_one_shot():
+    a, b = _split_left()
+    assert b.points and b.start_t - a.end_t > 0.1                 # really was out of view
+    out = join_off_screen([a, b])
+    assert len(out) == 1 and len(out[0].points) == len(a.points) + len(b.points)
+
+
+def test_ball_leaving_the_right_edge_and_returning_is_one_shot():
+    a, b = _split_left(mirror=True)
+    out = join_off_screen([a, b])
+    assert len(out) == 1 and len(out[0].points) == len(a.points) + len(b.points)
+
+
+def test_reentry_far_from_the_predicted_path_stays_separate():
+    a, b = _split_left(shift_y=0.4)
+    assert len(join_off_screen([a, b])) == 2
+
+
+def test_ball_leaving_the_bottom_edge_is_not_joined():
+    a = Flight(_ballistic(0.0, 0.3, 0.5, 0.0, 0.80, 0.4))          # falls out the bottom
+    b = Flight(_ballistic(0.6, 0.9, 0.5, 0.0, 0.97, -0.6))         # something comes back up
+    assert a.points[-1][2] > 0.92
+    assert len(join_off_screen([a, b])) == 2
