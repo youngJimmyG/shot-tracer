@@ -1,5 +1,7 @@
 # Shot Stats Overlay Implementation Plan
 
+> **Revised 2026-12-14 (Michael):** ball-as-ruler is the only method (court lines failed on his gyms). Tasks 3–4 stay as unused groundwork; Task 5 is dropped; Tasks 7–8 below are rewritten for the ball method; no `≈` anywhere.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Every traced shot gets dashboard stats (jump, distance, launch angle, speed, peak, Bucket/Miss) drawn one at a time on the export and preview, measured from the court lines with a ball-size fallback, and the tracer follows the ball off any side edge.
@@ -13,11 +15,12 @@
 ## Global Constraints
 
 - Units: feet, inches, mph, degrees. Labels: `↑ 12″ jump`, `24 ft`, `52°`, `21 mph`, `peak 16 ft`, `Bucket`, `Miss`.
-- Fallback numbers are prefixed `≈` (e.g. `≈24 ft`). An unknown value means no pill at all.
+- No `≈` prefix (one method). An unknown or insane value means no pill at all.
 - Order of appearance: jump + distance + angle + speed at release (path.start_t), peak at apex time, result at rim time (path.end_t). Everything fades with the tracer (`tracer_opacity`).
 - Ball diameter 9.4 in. Gravity 32.17 ft/s². Rim 10 ft high, 18 in across (radius 0.75 ft). Rim center 63 in (5.25 ft) from the baseline, centered across the 50 ft court width.
 - Court templates (feet). Free-throw line 19 ft from baseline for all. Lane width NBA 16, NCAA 12, HS 12. 3-pt arc radius from rim center NBA 23.75 (corners 22 ft, straight to 14 ft from baseline), NCAA 22.146 (corners 21.65, straight to 9.865 ft), HS 19.75 (no corner straight). If unsure, use NBA.
-- Accuracy targets: court method distance ±1 ft, peak ±1 ft, angle ±3°, speed ±1.5 mph, jump ±3 in. Fallback ±2 ft, ±5°, ±2 mph, ±4 in.
+- Accuracy targets: distance ±2 ft, peak ±2 ft, angle ±5°, speed ±2 mph, jump ±4 in.
+- Sanity ranges (else None): distance 3–45 ft, speed 8–45 mph, angle 20–75°, peak 10–30 ft, jump 0–48 in.
 - Only official Ultralytics weights get loaded. Nothing else downloaded at runtime.
 - Unsure result means no result pill. A Miss is shown only when the ball is clearly outside the rim.
 - Stats switch on by default (`ClipShots.show_stats = True`).
@@ -25,10 +28,10 @@
 
 ## Review Focus
 
-1. **Camera moves between shots** (shooting-machine edit). Each shot calibrates on its own frames, and one shot's camera must never be reused for another. Test in Task 8.
+1. **Camera moves between shots** (shooting-machine edit). Each shot is fitted on its own detections only. Test in Task 7.
 2. **No person found at release.** The ball method still gives angle, speed and peak, while jump and distance are omitted, and nothing crashes. Test in Task 7.
 3. **Two people in frame** (rebounder under the rim). The shooter is the person whose feet are nearest below the ball at release. Test in Task 6.
-4. **A bad calibration that "fits"** but gives nonsense, e.g. the rim comes out at 6 ft or the shot at 70 ft. A sanity gate (rim height 10 ± 1.5 ft from the fitted arc's end, distance 3–45 ft) falls back to the ball method. Test in Task 7.
+4. **A poor 3D fit** (few or noisy boxes) giving nonsense, like a 70 ft shot. Sanity ranges drop such values. Test in Task 7.
 5. **Old v2 `shots.json`** from earlier scans. It loads with `stats=None` and exports exactly as before. Test in Task 2.
 
 ---
@@ -168,10 +171,7 @@ class ShotStats:
 
 ---
 
-### Task 5: Real-clip calibration check
-
-- [ ] **Step 1:** Run the calibration on hoop-04 and IMG_3966 (`scripts/try_stats.py`, created here with `--calib-only`). Draw the recovered template over the median frame into `samples/out/calib_*.png` and look at it. Expected: lines sit on the painted lines. If a clip fails, ledger it as a ruling with its reason. It will use the fallback, which is allowed by the spec.
-- [ ] **Step 2: Commit** `"try_stats.py: calibration overlay"`
+### Task 5: (dropped — court calibration not used)
 
 ---
 
@@ -198,57 +198,45 @@ class ShotStats:
 
 ---
 
-### Task 7: Measure the stats (court method + ball fallback + result)
+### Task 7: Measure the stats with the ball as the ruler
 
 **Files:**
 - Create: `shottracer/stats.py`
 - Test: `tests/test_stats.py`
 
 **Interfaces:**
-- Consumes: `ShotPath`, `ShotStats` (Task 2), `Camera`, `shot_plane`, `ray_plane`, `RIM` (Task 3), `Calibration` (Task 4), `AnkleTrack`, `takeoff_feet`, `ankle_rise_px` (Task 6), `Flight.points` widths (ball size, normalized).
+- Consumes: `ShotPath`, `ShotStats` (Task 2), `AnkleTrack`, `takeoff_feet`, `ankle_rise_px` (Task 6), flight boxes `(t, x, y, w)` normalized.
 - Produces:
-  - `measure_court(path, cal: Calibration, ankles: AnkleTrack | None, size_px: (W,H)) -> ShotStats`.
-  - `measure_ball(path, ball_widths: list[tuple[float, float]], ankles, size_px) -> ShotStats`. The input list is (t, width normalized) and the method is "ball".
-  - `shot_result(points3d_or_2d, rim, method) -> "bucket" | "miss" | None`.
-  - `sane(s: ShotStats, rim_height_ft: float) -> bool` (rim height 10 ± 1.5 ft, distance 3–45 ft, speed 8–45 mph, angle 20–75°).
-  - `measure(path, flight, cal, ankles, size_px) -> ShotStats`: court if `cal` gives a sane result, else ball. Values outside the sanity ranges become None.
-  - `label(s: ShotStats) -> dict[str, str]` with keys jump, dist, angle, speed, peak, result (missing keys for None values). Uses the `≈` prefix when method == "ball".
+  - `@dataclass Flight3D(f_px, p0, v0, down, t0, rms_px)`: camera-frame feet, `position(t)`, `velocity(t)`.
+  - `fit_flight(boxes, size_px) -> Flight3D | None`: least squares on box centers and widths, with g = 32.17 and ball 9.4 in.
+  - `bucket_or_miss(after: list[Observation], ball_w: float) -> "bucket" | "miss" | None`, judged on normalized points after the tracer ends.
+  - `measure(path, boxes, ankles, after, size_px) -> ShotStats` (method "ball").
+  - `label(s) -> dict[str, str]`, with keys jump, dist, angle, speed, peak, result. A missing value means a missing key.
 
-- [ ] **Step 1: Failing tests** use the synthetic 3D shot (truth from Task 4's generator, projected with a known camera, no video needed).
-  - `test_court_method_within_targets` (distance ±1 ft, peak ±1 ft, angle ±3°, speed ±1.5 mph, jump ±3 in).
-  - `test_ball_method_within_fallback_targets`.
-  - `test_bucket_when_ball_drops_through_rim`, `test_miss_when_ball_hits_front_and_bounces_out`, `test_unsure_gives_no_result`.
-  - `test_bad_calibration_falls_back_to_ball` (camera with focal ×0.5).
+- [ ] **Step 1: Failing tests.** Boxes come from the synthetic `Shot3D` projected through a known camera, with 1 px noise on center and width.
+  - `test_ball_method_within_targets` (distance ±2 ft, peak ±2 ft, angle ±5°, speed ±2 mph, jump ±4 in).
+  - `test_works_when_apex_is_off_frame`.
+  - `test_bucket_when_ball_drops_through`, `test_miss_when_it_bounces_out`, `test_unsure_gives_no_result`.
   - `test_no_shooter_keeps_arc_stats_drops_jump_and_distance`.
-  - `test_labels`: `label(...)` gives `{"jump": "↑ 12″ jump", "dist": "24 ft", "angle": "52°", "speed": "21 mph", "peak": "peak 16 ft", "result": "Bucket"}`, and with method "ball" gives `"≈24 ft"`, `"≈52°"`, `"≈21 mph"`, `"peak ≈16 ft"`, `"↑ ≈12″ jump"`. The result is never prefixed.
+  - `test_nonsense_values_dropped`.
+  - `test_labels`: gives `{"jump": "↑ 12″ jump", "dist": "24 ft", "angle": "52°", "speed": "21 mph", "peak": "peak 16 ft", "result": "Bucket"}`.
 - [ ] **Step 2: Run.** Expected: FAIL.
-- [ ] **Step 3: Implement.**
-  - **Court:** ray each path point onto `shot_plane(feet)`. Use the plane through the rim and the ball's floor-projected release when the feet are missing. Fit x, y, z(t) with z quadratic at fixed g=32.17. Velocity at release gives angle and speed. Peak = max z. Distance = |feet − rim floor point|. Jump = ankle rise: ankle rays on a vertical plane at the feet, perpendicular to the camera's view.
-  - **Ball:** ft-per-px at each time = 9.4/12 ÷ (width × W). The vertical scale comes from the gravity fit. Depth comes from width change (pinhole: depth ∝ 1/width), with focal estimated from rim-height consistency.
-  - **Result:** in court mode, 3D within 0.75 ft of the rim center when crossing z=10 going down, then below z=9.5 ⇒ bucket. Outside 1.25 ft, or z rising again after reaching the rim ⇒ miss. Else None. Ball mode uses the 2D equivalent around the rim end, scaled by ball width.
+- [ ] **Step 3: Implement** with `scipy.optimize.least_squares`.
 - [ ] **Step 4: Run** `pytest -q`. Expected: pass.
-- [ ] **Step 5: Commit** `"Measure shot stats: court method, ball fallback, Bucket/Miss"`
+- [ ] **Step 5: Commit** `"Measure shot stats with the ball as the ruler"`
 
 ---
 
 ### Task 8: Compute stats during the scan
 
 **Files:**
-- Modify: `shottracer/autoshot.py` (adds `shot_stats(info, flight, path, pose_model) -> ShotStats | None`)
-- Modify: `server.py` (`get_pose_model()` like `get_model()`; scan job stores `ShotEntry(p, stats=...)`; progress 0.8→1.0 covers trace + stats)
-- Modify: `run.sh` (downloads `yolo11s-pose.pt` next to `yolo11s.pt`)
+- Modify: `shottracer/autoshot.py` (adds `shot_stats(info, flight, path, pose_model) -> ShotStats | None`, which tracks 0.6 s past the tracer's end for the result)
+- Modify: `server.py` (`get_pose_model()`; scan stores stats), `run.sh` (downloads `yolo11s-pose.pt`)
 - Test: `tests/test_autoshot.py`, `tests/test_server.py`
 
-**Interfaces:**
-- Consumes: Tasks 4, 6, 7.
-- Produces: `shot_stats(...)`. It reads ~1 s of frames around release for `calibrate`, using that shot's own frames only. Then it calls `find_shooter` and `measure`. It never raises: any failure returns stats with only what could be measured, or None.
-
-- [ ] **Step 1: Failing tests.**
-  - `test_scan_saves_stats_for_each_shot` (synthetic court clip, fake pose model via monkeypatch). The shot has stats, method "court", and a distance within 1 ft.
-  - `test_each_shot_uses_its_own_calibration`: a two-shot synthetic clip whose camera pans between shots; both distances within 1 ft.
-  - `test_stats_failure_does_not_break_scan` (pose model raises; the shot still saved).
+- [ ] **Step 1: Failing tests.** `test_scan_saves_stats_for_each_shot` (synthetic court clip, fake pose model). `test_stats_failure_does_not_break_scan`.
 - [ ] **Step 2: Run.** Expected: FAIL.
-- [ ] **Step 3: Implement.**
+- [ ] **Step 3: Implement.** Any exception gives stats=None for that shot.
 - [ ] **Step 4: Run** `pytest -q`. Expected: pass.
 - [ ] **Step 5: Commit** `"Scan computes each shot's stats"`
 
