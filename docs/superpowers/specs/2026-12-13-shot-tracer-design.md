@@ -1,6 +1,6 @@
 # Shot Tracer — Design
 
-**Status:** Draft, waiting for Michael's approval
+**Status:** Approved by Michael, 2026-12-13
 **Date:** 2026-12-13
 **Board card:** Tools → "Shot Tracer — Ball Flight Overlay for Video"
 
