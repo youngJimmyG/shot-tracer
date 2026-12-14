@@ -166,3 +166,17 @@ def test_parked_ball_under_the_rim_is_not_a_bucket():
     frames = [FrameDets(rim.t + k / FPS, [(rim.x, rim.y + 0.1, w, 0.6)]) for k in range(1, 20)]
     st = measure(path, boxes, ankles, after[:1], SIZE, cam.K[0, 0], frames)
     assert st.result is None
+
+
+def test_tracer_that_never_reached_the_rim_gets_no_distance_or_result():
+    from shottracer.path import ShotPath
+    s, cam, boxes, ankles, path, after = scene()
+    pts = [path.points[0]]
+    mid = s.release_t + 0.55 * (s.rim_t - s.release_t)            # lost just past the top
+    W, H = SIZE
+    c = cam.project(s.ball(mid))[0]
+    pts.append(type(pts[0])(mid, c[0] / W, c[1] / H, "detected"))
+    short = ShotPath(s.release_t, mid, pts)
+    st = measure(short, [b for b in boxes if b[0] <= mid], ankles, after, SIZE, cam.K[0, 0])
+    assert st.distance_ft is None and st.result is None
+    assert st.angle_deg is not None
