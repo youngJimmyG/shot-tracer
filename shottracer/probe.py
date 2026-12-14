@@ -22,6 +22,7 @@ class ClipInfo:
     color_primaries: str
     color_space: str
     pix_fmt: str
+    focal_35mm: float | None = None   # lens focal length, 35 mm equivalent, if the phone wrote it
 
 
 class NotAVideo(ValueError):
@@ -39,6 +40,19 @@ def _rotation(stream: dict) -> int:
         return 0
     # side-data rotation is counter-clockwise degrees; convert to clockwise turn
     return int(round(-rot)) % 360
+
+
+def _focal_35mm(data: dict) -> float | None:
+    tags = dict(data.get("format", {}).get("tags", {}) or {})
+    for st in data.get("streams") or []:
+        tags.update(st.get("tags", {}) or {})
+    for k, v in tags.items():
+        if "focal" in k.lower() and "35" in k:
+            try:
+                return float(v)
+            except ValueError:
+                pass
+    return None
 
 
 def probe(path: str) -> ClipInfo:
@@ -61,4 +75,5 @@ def probe(path: str) -> ClipInfo:
         path=str(path), width=w, height=h, coded_width=cw, coded_height=ch,
         rotation=rot, duration=dur, avg_fps=fps, hdr=trc in HDR_TRANSFERS,
         color_transfer=trc, color_primaries=s.get("color_primaries", "unknown"),
-        color_space=s.get("color_space", "unknown"), pix_fmt=s.get("pix_fmt", ""))
+        color_space=s.get("color_space", "unknown"), pix_fmt=s.get("pix_fmt", ""),
+        focal_35mm=_focal_35mm(data))
