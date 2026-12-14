@@ -12,7 +12,7 @@ cd ~/Jimmy/shot-tracer
 ./run.sh
 ```
 
-First run sets up Python packages and a self-signed certificate. It prints the address to open on your phone (same Wi-Fi): `http://<mac-ip>:7790`. Needs Homebrew `ffmpeg` and Python 3.11+.
+First run sets up Python packages and a self-signed certificate. It prints the address to open on your phone (same Wi-Fi): `http://<mac-ip>:7790`. Needs Homebrew `ffmpeg-full` (the plain `ffmpeg` formula lacks the HDR converter iPhone clips need) and Python 3.11+.
 
 ## Use it
 

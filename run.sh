@@ -4,8 +4,15 @@ set -e
 cd "$(dirname "$0")"
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
-command -v ffmpeg >/dev/null || { echo "ffmpeg is missing: brew install ffmpeg"; exit 1; }
-ffmpeg -hide_banner -filters 2>/dev/null | grep -q " zscale " || echo "warning: this ffmpeg has no zscale filter; HDR clips will fail (brew reinstall ffmpeg)"
+# Homebrew's plain ffmpeg no longer has the HDR converter (zscale); ffmpeg-full does. Prefer it.
+for d in /opt/homebrew/opt/ffmpeg-full/bin /usr/local/opt/ffmpeg-full/bin; do
+  [[ -x "$d/ffmpeg" ]] && export PATH="$d:$PATH" && break
+done
+command -v ffmpeg >/dev/null || { echo "ffmpeg is missing: brew install ffmpeg-full"; exit 1; }
+if ! ffmpeg -hide_banner -filters 2>/dev/null | grep -q " zscale "; then
+  echo "This ffmpeg can't convert iPhone HDR video. Run:  brew install ffmpeg-full   then start this again."
+  exit 1
+fi
 
 if [[ ! -d .venv ]]; then
   python3 -m venv .venv
