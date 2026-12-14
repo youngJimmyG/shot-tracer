@@ -47,5 +47,5 @@ def test_no_lens_metadata_is_none(tmp_path):
 
 def test_video_focal_is_cropped_from_the_photo_lens():
     from shottracer.probe import video_focal_px
-    assert abs(video_focal_px(24.0, (540, 960)) - 24 / 34.6 * 960 * 1.2) < 1e-9
+    assert abs(video_focal_px(24.0, (540, 960)) - 24 / 34.6 * 960 * 1.13) < 1e-9
     assert video_focal_px(24.0, (1080, 1920)) == 2 * video_focal_px(24.0, (540, 960))

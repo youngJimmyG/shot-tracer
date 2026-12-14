@@ -161,3 +161,37 @@ def shot_stats(info: ClipInfo, flight: Flight, path: ShotPath, pose_model, frame
         return measure(path, flight.points, ankles, after, (W, H), focal_px(info, (W, H)), frames)
     except Exception:                              # noqa: BLE001 — stats are extras; never break a scan
         return None
+
+
+RIM_AGREE = 0.03       # share of the frame: shot ends this close together = the same rim
+RIM_PASS = 0.02        # a longer tracer that passes this close to that rim spot gets cut there
+
+
+def snap_to_rim(paths: list[ShotPath]) -> list[ShotPath]:
+    """With the camera still, every shot ends at the same rim. When at least two tracers end
+    at the same spot, a tracer that runs on past that spot (the detector kept seeing the ball
+    after it dropped through) is cut where it passes it on the way down."""
+    import dataclasses
+    ends = [p.points[-1] for p in paths if p.points]
+    rim = None
+    best = 1
+    for e in ends:
+        near = [f for f in ends if np.hypot(f.x - e.x, f.y - e.y) <= RIM_AGREE]
+        if len(near) > best:
+            best = len(near)
+            rim = (float(np.median([f.x for f in near])), float(np.median([f.y for f in near])))
+    if rim is None:
+        return paths
+    out = []
+    for p in paths:
+        if not p.points or np.hypot(p.points[-1].x - rim[0], p.points[-1].y - rim[1]) <= RIM_AGREE:
+            out.append(p)
+            continue
+        top = min(range(len(p.points)), key=lambda i: p.points[i].y)
+        after = range(top, len(p.points))
+        k = min(after, key=lambda i: np.hypot(p.points[i].x - rim[0], p.points[i].y - rim[1]))
+        if np.hypot(p.points[k].x - rim[0], p.points[k].y - rim[1]) > RIM_PASS or k == len(p.points) - 1:
+            out.append(p)
+            continue
+        out.append(dataclasses.replace(p, points=p.points[:k + 1], end_t=p.points[k].t))
+    return out

@@ -125,14 +125,16 @@ def _mov_focal_35mm(path: str) -> float | None:
 
 
 PHOTO_LONG_MM = 34.6   # long edge of the 4:3 frame on a 43.27 mm (35 mm film) diagonal
-VIDEO_CROP = 1.2       # iPhone video (stabilized 16:9) is cropped in this much from the photo view
+VIDEO_CROP = 1.13      # iPhone video (stabilized 16:9) is cropped in this much from the photo view
 DEFAULT_35MM = 24.0    # the 1× main camera, when a clip doesn't say which lens
 
 
 def video_focal_px(focal_35mm: float, size: tuple[int, int]) -> float:
     """Lens focal length in pixels for an iPhone video picture of this size. The phone tags the
     lens's photo 35 mm equivalent; the video frame is a cropped part of that photo view.
-    Checked against a shot Michael knows was past the 23.75 ft NBA line."""
+    Set from two of Michael's shots: IMG_3966 (he stood ~24 ft out; reads ~25 ft) and
+    hoop-04 (past the 23.75 ft NBA line; reads ~23 ft). They disagree by ~11%, so this
+    splits the difference."""
     return focal_35mm / PHOTO_LONG_MM * max(size) * VIDEO_CROP
 
 

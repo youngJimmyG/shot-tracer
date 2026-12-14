@@ -10,7 +10,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
-from shottracer.autoshot import shot_stats, trace_shot
+from shottracer.autoshot import shot_stats, snap_to_rim, trace_shot
 from shottracer.ball_model import scan, yolo_model
 from shottracer.jobs import Jobs
 from shottracer.path import (ClipShots, ShotEntry, Style, clip_shots_from_dict, clip_shots_to_dict,
@@ -116,12 +116,16 @@ def do_scan(cid: str):
         flights = pick_shots(link_flights(frames))
         prev = load_clip_shots(d / "shots.json") if (d / "shots.json").exists() else None
         old = prev.style if prev else Style()
-        entries = []
+        traced = []
         for i, fl in enumerate(flights):
-            p = trace_shot(info, fl)
+            traced.append(trace_shot(info, fl))
+            progress(0.8 + 0.08 * (i + 1) / max(1, len(flights)))
+        traced = snap_to_rim(traced)                   # a tracer that ran past the rim stops there
+        entries = []
+        for i, (fl, p) in enumerate(zip(flights, traced)):
             if p.points:
                 entries.append(ShotEntry(p, True, shot_stats(info, fl, p, pose, frames)))
-            progress(0.8 + 0.2 * (i + 1) / max(1, len(flights)))
+            progress(0.88 + 0.12 * (i + 1) / max(1, len(flights)))
         save_clip_shots(ClipShots(entries, old, show_stats=prev.show_stats if prev else True), d / "shots.json")
     return {"job": jobs.submit(run)}
 
