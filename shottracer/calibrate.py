@@ -22,17 +22,35 @@ MIN_VISIBLE = 40       # court points that must be in view
 COURT_MARGIN = 0.9     # another court must fit at least this much better to beat NBA
 
 
+def floor_region(img_bgr: np.ndarray) -> np.ndarray:
+    """The wood floor, as a 0/255 mask (wood-colored areas, gaps such as painted lines closed)."""
+    H, W = img_bgr.shape[:2]
+    h, s, v = cv2.split(cv2.cvtColor(img_bgr, cv2.COLOR_BGR2HSV))
+    wood = ((h >= 5) & (h <= 30) & (s >= 35) & (v >= 110)).astype(np.uint8) * 255
+    k = int(0.05 * W) | 1
+    floor = cv2.morphologyEx(wood, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(floor)
+    big = [i for i in range(1, n) if st[i, cv2.CC_STAT_AREA] > 0.02 * W * H]
+    return (np.isin(lab, big) * 255).astype(np.uint8)
+
+
 def line_mask(img_bgr: np.ndarray) -> np.ndarray:
-    """Thin painted markings, dark or light, as a 0/255 mask."""
+    """Painted court markings on the floor: thin, strongly dark or light, and long."""
+    H, W = img_bgr.shape[:2]
     g = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
-    W = img_bgr.shape[1]
     k = int(max(9, 0.03 * W)) | 1
     ker = cv2.getStructuringElement(cv2.MORPH_RECT, (k, k))
-    black = cv2.morphologyEx(g, cv2.MORPH_BLACKHAT, ker)
-    white = cv2.morphologyEx(g, cv2.MORPH_TOPHAT, ker)
-    m = np.maximum(black, white)
-    _, m = cv2.threshold(m, 28, 255, cv2.THRESH_BINARY)
-    return cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    dark = cv2.morphologyEx(g, cv2.MORPH_BLACKHAT, ker) > 45
+    light = cv2.morphologyEx(g, cv2.MORPH_TOPHAT, ker) > 70
+    m = ((dark | light) & (floor_region(img_bgr) > 0)).astype(np.uint8) * 255
+    n, lab, st, _ = cv2.connectedComponentsWithStats(m)
+    keep = []
+    for i in range(1, n):
+        x, y, w, h, area = st[i]
+        span = max(w, h)
+        if span > 0.06 * W and area < 0.5 * w * h + span * k * 0.6:   # long and thin, not a blob
+            keep.append(i)
+    return (np.isin(lab, keep) * 255).astype(np.uint8)
 
 
 def floor_lines(img_bgr: np.ndarray) -> np.ndarray:
@@ -79,10 +97,21 @@ def _aim(eye, f, roll, rim_px, size) -> Camera:
 
 
 class _Scorer:
-    def __init__(self, mask: np.ndarray):
+    """How well a camera's view of the court fits the frame, 0 (perfect) and up. Three parts:
+    court lines should land on painted lines, painted lines should be court lines, and court
+    lines should land on the floor."""
+    Q = 4          # the painted-lines-are-court-lines check runs at quarter size
+
+    def __init__(self, mask: np.ndarray, floor: np.ndarray | None = None):
         self.H, self.W = mask.shape
         self.dt = cv2.distanceTransform(255 - mask, cv2.DIST_L2, 5).astype(np.float32)
+        self.floor = (floor > 0) if floor is not None else np.ones_like(mask, bool)
         self.trunc = TRUNC * self.W
+        ys, xs = np.nonzero(mask[::self.Q, ::self.Q])
+        rng = np.random.default_rng(0)
+        pick = rng.permutation(len(xs))[:1500]
+        self.img_pts = np.stack([ys[pick], xs[pick]]) if len(xs) else None
+        self.qsize = (mask.shape[1] // self.Q + 1, mask.shape[0] // self.Q + 1)
 
     def visible(self, cam: Camera, P: np.ndarray):
         dep = cam.depth(P)
@@ -99,12 +128,33 @@ class _Scorer:
             d[ok] = map_coordinates(self.dt, [px[ok, 1], px[ok, 0]], order=1)
         return d
 
-    def cost(self, cam: Camera, P: np.ndarray) -> float:
-        d = self.dists(cam, P)
-        v = d[~np.isnan(d)]
-        if len(v) < MIN_VISIBLE:
-            return 1.0 + (MIN_VISIBLE - len(v)) / MIN_VISIBLE
+    def _explained(self, cam: Camera, lines: list[np.ndarray]) -> float:
+        """Share of painted-line pixels far from every court line (truncated, 0..1)."""
+        if self.img_pts is None:
+            return 1.0
+        canvas = np.full((self.qsize[1], self.qsize[0]), 255, np.uint8)
+        for ln in lines:
+            P = ln[cam.depth(ln) > 1.0]
+            if len(P) < 2:
+                continue
+            px = cam.project(P) / self.Q
+            px = np.clip(px, -1e4, 1e4)
+            cv2.polylines(canvas, [np.round(px * 4).astype(np.int32)], False, 0, 1, shift=2)
+        dtq = cv2.distanceTransform(canvas, cv2.DIST_L2, 3)
+        v = dtq[self.img_pts[0], self.img_pts[1]] * self.Q
         return float(np.mean(np.minimum(v, self.trunc)) / self.trunc)
+
+    def cost(self, cam: Camera, P: np.ndarray, lines: list[np.ndarray] | None = None) -> float:
+        px, ok = self.visible(cam, P)
+        if ok.sum() < MIN_VISIBLE:
+            return 2.0 + (MIN_VISIBLE - ok.sum()) / MIN_VISIBLE
+        d = map_coordinates(self.dt, [px[ok, 1], px[ok, 0]], order=1)
+        on = float(np.mean(np.minimum(d, self.trunc)) / self.trunc)
+        off_floor = float(np.mean(~self.floor[px[ok, 1].astype(int), px[ok, 0].astype(int)]))
+        c = on + off_floor
+        if lines is not None:
+            c += self._explained(cam, lines)
+        return c
 
 
 def _points(court: str) -> tuple[np.ndarray, list[slice]]:
@@ -131,7 +181,7 @@ def _matched(sc: _Scorer, cam: Camera, P, idx) -> tuple[int, float]:
     return n, err
 
 
-def _refine(sc: _Scorer, cam: Camera, P, rim_px) -> Camera:
+def _refine(sc: _Scorer, cam: Camera, P, lines, rim_px) -> Camera:
     rv0 = Rotation.from_matrix(cam.R).as_rotvec()
     x0 = np.concatenate([cam.center, rv0, [np.log(cam.K[0, 0])]])
     K = cam.K.copy()
@@ -148,7 +198,7 @@ def _refine(sc: _Scorer, cam: Camera, P, rim_px) -> Camera:
             return 10.0
         c = make(x)
         rp = c.project(np.array([RIM]))[0]
-        return sc.cost(c, P) + w_rim * float(np.sum((rp - rim_px) ** 2)) / sc.trunc ** 2
+        return sc.cost(c, P, lines) + w_rim * float(np.sum((rp - rim_px) ** 2)) / sc.trunc ** 2
 
     r = minimize(f, x0, method="Powell", options={"maxiter": 4000, "xtol": 1e-3, "ftol": 1e-5})
     return make(r.x)
@@ -161,7 +211,7 @@ def calibrate(frames: list[np.ndarray], rim_px: tuple[float, float],
         return None
     bg = np.median(np.stack(frames), axis=0).astype(np.uint8) if len(frames) > 1 else frames[0]
     mask = line_mask(bg)
-    sc = _Scorer(mask)
+    sc = _Scorer(mask, floor_region(bg))
     H, W = mask.shape
     size = (W, H)
     if np.count_nonzero(mask) < 0.002 * W * H:
@@ -177,13 +227,15 @@ def calibrate(frames: list[np.ndarray], rim_px: tuple[float, float],
     best: dict[str, tuple[float, Camera]] = {}
     for name in COURTS:
         Pc, _ = _points(name)
+        lines = COURTS[name].lines
         sub = Pc[::3]
-        hyps = sorted(((sc.cost(cam, sub), k) for k, cam in enumerate(aims)))[:5]
+        pre = sorted(((sc.cost(cam, sub), k) for k, cam in enumerate(aims)))[:60]
+        hyps = sorted(((sc.cost(aims[k], sub, lines), k) for _c, k in pre))[:5]
         for _c, k in hyps:
-            ref = _refine(sc, aims[k], Pc, np.asarray(rim_px, float))
+            ref = _refine(sc, aims[k], Pc, lines, np.asarray(rim_px, float))
             if focal_px and abs(ref.K[0, 0] / focal_px - 1) > 0.15:
                 continue
-            c = sc.cost(ref, Pc)
+            c = sc.cost(ref, Pc, lines)
             if name not in best or c < best[name][0]:
                 best[name] = (c, ref)
     if not best:
