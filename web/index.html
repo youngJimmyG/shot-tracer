@@ -120,6 +120,9 @@ button:focus-visible,.button:focus-visible,input:focus-visible{outline:3px solid
       <button id="st-broadcast" aria-pressed="true">Broadcast</button>
       <button id="st-glow" aria-pressed="false">Glow</button>
     </div>
+    <div class="seg" role="group" aria-label="Shot stats">
+      <button id="statsBtn" aria-pressed="true">Stats</button>
+    </div>
     <div class="swatches" role="group" aria-label="Tracer color">
       <button class="swatch" data-c="#ff6a1a" style="background:#ff6a1a" aria-label="Orange" aria-pressed="true"></button>
       <button class="swatch" data-c="#33ccff" style="background:#33ccff" aria-label="Blue" aria-pressed="false"></button>
@@ -151,7 +154,7 @@ button:focus-visible,.button:focus-visible,input:focus-visible{outline:3px solid
 <script>
 const $ = id => document.getElementById(id);
 const video = $("video"), canvas = $("canvas"), ctx = canvas.getContext("2d"), stage = $("stage");
-let clip = null, shots = null;   // shots: {version, style, shots: [{enabled, path}]}
+let clip = null, shots = null;   // shots: {version, style, show_stats, shots: [{enabled, path, stats}]}
 
 function show(step) {
   for (const s of ["pick", "work", "none", "edit", "export"]) $("s-" + s).hidden = s !== step;
@@ -245,11 +248,13 @@ function syncControls() {
   $("st-broadcast").setAttribute("aria-pressed", st.name === "broadcast");
   $("st-glow").setAttribute("aria-pressed", st.name === "glow");
   document.querySelectorAll(".swatch").forEach(s => s.setAttribute("aria-pressed", s.dataset.c === st.color));
+  $("statsBtn").setAttribute("aria-pressed", shots.show_stats !== false);
   $("hold").value = st.hold; $("fade").value = st.fade;
   $("holdOut").textContent = `${(+st.hold).toFixed(1)} s`; $("fadeOut").textContent = `${(+st.fade).toFixed(1)} s`;
 }
 $("st-broadcast").onclick = () => { shots.style.name = "broadcast"; syncControls(); };
 $("st-glow").onclick = () => { shots.style.name = "glow"; syncControls(); };
+$("statsBtn").onclick = () => { shots.show_stats = shots.show_stats === false; syncControls(); };
 document.querySelectorAll(".swatch").forEach(s => s.onclick = () => { shots.style.color = s.dataset.c; syncControls(); });
 $("hold").oninput = () => { shots.style.hold = +$("hold").value; syncControls(); };
 $("fade").oninput = () => { shots.style.fade = +$("fade").value; syncControls(); };
@@ -323,6 +328,77 @@ function drawShot(p, st, t, b) {
   if (t < p.end_t) { ctx.fillStyle = "rgba(255,255,255,.9)"; ctx.beginPath(); ctx.arc(X(poly[n - 1]), Y(poly[n - 1]), lw * .9, 0, 7); ctx.fill(); }
   ctx.globalAlpha = 1;
 }
+// ---------- stat pills (mirrors shottracer/stats_draw.py and stats.label) ----------
+const SANE = {distance_ft: [3, 45], speed_mph: [8, 45], angle_deg: [20, 75], peak_ft: [10, 30], jump_in: [0, 48]};
+const sane = (k, v) => v == null || v < SANE[k][0] || v > SANE[k][1] ? null : v;
+function label(s) {
+  const o = {}, j = sane("jump_in", s.jump_in), d = sane("distance_ft", s.distance_ft),
+        a = sane("angle_deg", s.angle_deg), v = sane("speed_mph", s.speed_mph), p = sane("peak_ft", s.peak_ft);
+  if (j != null) o.jump = `↑ ${Math.round(j)}″ jump`;
+  if (d != null) o.dist = `${Math.round(d)} ft`;
+  if (a != null) o.angle = `${Math.round(a)}°`;
+  if (v != null) o.speed = `${Math.round(v)} mph`;
+  if (p != null) o.peak = `peak ${Math.round(p)} ft`;
+  if (s.result === "bucket" || s.result === "miss") o.result = s.result === "bucket" ? "Bucket" : "Miss";
+  return o;
+}
+function pointAt(p, t) {
+  const pts = p.points;
+  if (t <= pts[0].t) return [pts[0].x, pts[0].y];
+  for (let i = 1; i < pts.length; i++) if (pts[i].t >= t) {
+    const a = pts[i - 1], b = pts[i], u = b.t > a.t ? (t - a.t) / (b.t - a.t) : 0;
+    return [a.x + u * (b.x - a.x), a.y + u * (b.y - a.y)];
+  }
+  return [pts[pts.length - 1].x, pts[pts.length - 1].y];
+}
+function drawStats(p, s, st, t, b) {
+  if (!s || !p.points.length) return;
+  const fade = opacity(p, st, t);
+  if (fade <= 0) return;
+  const W = b.w, H = b.h, fs = 0.03 * W, gap = fs * 0.35, texts = label(s), pills = [];
+  const box = (txt, bold) => { ctx.font = `${bold ? "bold " : ""}${fs}px system-ui, sans-serif`; return [ctx.measureText(txt).width + fs * 0.95, fs * 1.65]; };
+  const put = (k, xf, y, at, bg, bold) => {
+    if (!(k in texts)) return;
+    const [w, h] = box(texts[k], bold);
+    let x = typeof xf === "function" ? xf(w) : xf;
+    x = Math.min(Math.max(0, x), W - w); y = Math.min(Math.max(0, y), H - h);
+    pills.push({k, x, y, w, h, at, bg: bg || "rgba(10,13,15,.72)", bold});
+  };
+  const P = p.points, k4 = Math.min(4, P.length - 1);
+  const rx = P[0].x * W, ry = P[0].y * H, right = P[k4].x >= P[0].x;
+  const side = right ? w => rx - fs * 1.2 - w : w => rx + fs * 1.2;
+  put("angle", side, ry - fs * 2.6, s.release_t); put("speed", side, ry + gap, s.release_t);
+  if (s.feet) {
+    const fx = s.feet[0] * W, fy = s.feet[1] * H, hj = fs * 1.65;
+    const widest = Math.max(...["jump", "dist"].filter(k => k in texts).map(k => box(texts[k])[0]), 0);
+    const atx = fx + fs * 1.6 + widest <= W ? w => fx + fs * 1.6 : w => fx - fs * 1.6 - w;
+    put("jump", atx, fy - hj - gap / 2, s.release_t); put("dist", atx, fy + gap / 2, s.release_t);
+  }
+  const [ax, ay] = pointAt(p, s.apex_t);
+  put("peak", w => ax * W - w / 2, ay * H - fs * 2.8, s.apex_t);
+  const ex = P[P.length - 1].x * W, ey = P[P.length - 1].y * H, fromRight = P[0].x >= P[P.length - 1].x;
+  put("result", fromRight ? w => ex + fs : w => ex - fs - w, ey - fs * 0.8, s.rim_t,
+      s.result === "bucket" ? "rgba(31,158,84,.95)" : "rgba(107,112,118,.95)", true);
+  for (const q of pills) {
+    if (t < q.at) continue;
+    const a = Math.min(1, (t - q.at) / 0.15) * fade;
+    ctx.globalAlpha = a;
+    if (q.k === "angle" && s.angle_deg != null) {
+      const sg = right ? 1 : -1, r = 0.055 * W, ang = s.angle_deg * Math.PI / 180;
+      const X0 = b.x + rx, Y0 = b.y + ry;
+      ctx.strokeStyle = "rgba(255,255,255,.75)"; ctx.lineWidth = Math.max(1, W * 0.0028);
+      ctx.setLineDash([W * 0.009, W * 0.007]); ctx.beginPath(); ctx.moveTo(X0, Y0); ctx.lineTo(X0 + sg * r * 1.5, Y0); ctx.stroke();
+      ctx.setLineDash([]); ctx.strokeStyle = "#fff"; ctx.lineWidth = Math.max(1, W * 0.0037); ctx.beginPath();
+      if (sg > 0) ctx.arc(X0, Y0, r, 0, -ang, true); else ctx.arc(X0, Y0, r, Math.PI, Math.PI + ang, false);
+      ctx.stroke();
+    }
+    const x = b.x + q.x, y = b.y + q.y, rr = q.bold ? q.h / 2 : q.h * 0.25;
+    ctx.fillStyle = q.bg; ctx.beginPath(); ctx.roundRect(x, y, q.w, q.h, rr); ctx.fill();
+    ctx.font = `${q.bold ? "bold " : ""}${fs}px system-ui, sans-serif`; ctx.fillStyle = "#fff";
+    ctx.fillText(texts[q.k], x + fs * 0.47, y + q.h - fs * 0.5);
+  }
+  ctx.globalAlpha = 1;
+}
 function draw() {
   const dpr = window.devicePixelRatio || 1, r = stage.getBoundingClientRect();
   const cw = Math.round(r.width * dpr), ch = Math.round(r.height * dpr);
@@ -331,7 +407,10 @@ function draw() {
   if (shots && !$("s-edit").hidden || shots && !$("s-export").hidden) {
     const b = videoBox();
     ctx.save(); ctx.beginPath(); ctx.rect(b.x, b.y, b.w, b.h); ctx.clip();
-    for (const s of shots.shots) if (s.enabled) drawShot(s.path, shots.style, video.currentTime, b);
+    for (const s of shots.shots) if (s.enabled) {
+      drawShot(s.path, shots.style, video.currentTime, b);
+      if (shots.show_stats !== false) drawStats(s.path, s.stats, shots.style, video.currentTime, b);
+    }
     ctx.restore();
   }
   requestAnimationFrame(draw);

@@ -153,3 +153,16 @@ def test_rescan_keeps_the_stats_switch(client, sdr_clip):
     client.put(f"/api/clips/{cid}/shots", json=body)
     _wait(client, client.post(f"/api/clips/{cid}/scan").json()["job"])
     assert client.get(f"/api/clips/{cid}/shots").json()["show_stats"] is False
+
+
+def test_put_shots_keeps_stats_and_switch(client, sdr_clip):
+    cid = _scanned(client, sdr_clip)
+    body = client.get(f"/api/clips/{cid}/shots").json()
+    body["show_stats"] = False
+    body["shots"][0]["stats"] = {"method": "ball", "release_t": 0.5, "apex_t": 1.2, "rim_t": 2.0,
+                                 "feet": [0.6, 0.9], "jump_in": 12.0, "distance_ft": 24.0,
+                                 "angle_deg": 50.0, "speed_mph": 20.0, "peak_ft": 15.0, "result": "bucket"}
+    r = client.put(f"/api/clips/{cid}/shots", json=body)
+    assert r.status_code == 200
+    back = client.get(f"/api/clips/{cid}/shots").json()
+    assert back["show_stats"] is False and back["shots"][0]["stats"] == body["shots"][0]["stats"]
