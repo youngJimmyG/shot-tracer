@@ -40,7 +40,7 @@ They fade out with the tracer. A number that can't be measured, or comes out unb
 
 **How it measures.** The ball is the ruler: it's 9.4 in across, so its size in the picture tells how far it is from the camera. The iPhone records which lens it used, which turns that into feet. Gravity and the 10 ft rim give heights. The shooter's ankles come from a body-pose model (`yolo11s-pose.pt`, Ultralytics' official weights, downloaded by `run.sh`). After the rim, the ball dropping straight down through the net means Bucket, and bouncing up or off to the side means Miss. If it's unclear, no result is shown.
 
-**Accuracy (aim):** distance and peak ±2 ft, angle ±5°, speed ±2 mph, jump ±4 in. Checked against a shot known to be past the 23.75 ft NBA line. Rougher on edited clips (zoom unknown) and from a phone that moves during the shot. From behind the shooter, a front-rim miss that drops straight down can read as a Bucket.
+**Accuracy (aim):** distance and peak ±2 ft, angle ±5°, speed ±2 mph, jump ±4 in. Scale set from two of Michael's shots with known distances (they agree to about ±1.5 ft). Rougher on edited clips (zoom unknown) and from a phone that moves during the shot. From behind the shooter, a front-rim miss that drops straight down can read as a Bucket.
 
 ```bash
 .venv/bin/python scripts/try_stats.py samples/basketball/hoop-03-behind-shooter-3-shots-hdr.mov

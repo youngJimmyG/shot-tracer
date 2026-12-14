@@ -161,3 +161,42 @@ def test_flight_seen_in_the_hands_and_after_the_net_is_trimmed():
     a, b = trim_flight(pts)
     assert abs(pts[a][0] - t_rel) <= 1 / 30 + 1e-9
     assert end_t - 1e-9 <= pts[b][0] <= end_t + 1 / 30 + 1e-9
+
+
+def _arc_path(t0, rim=(0.375, 0.51), overshoot=0.0):
+    """A shot from the right down into the rim; overshoot: how much farther past it the
+    tracer runs (s), carrying on down and to the left like a ball the detector kept seeing."""
+    from shottracer.path import PathPoint, ShotPath
+    pts = []
+    for k in range(37):
+        u = k / 36
+        pts.append(PathPoint(t0 + 1.2 * u, rim[0] + 0.25 * (1 - u), rim[1] - 1.1 * u * (1 - u) + 0.0 * u, "detected"))
+    k = 1
+    while k / 30 <= overshoot + 1e-9:
+        pts.append(PathPoint(pts[-1].t + 1 / 30, pts[-1].x - 0.008, pts[-1].y + 0.016, "detected"))
+        k += 1
+    return ShotPath(pts[0].t, pts[-1].t, pts)
+
+
+def test_shot_running_past_the_rim_is_cut_where_the_other_shots_ended():
+    from shottracer.autoshot import snap_to_rim
+    a, b, c = _arc_path(2.0), _arc_path(7.0, overshoot=0.5), _arc_path(13.0, rim=(0.374, 0.53))
+    out = snap_to_rim([a, b, c])
+    assert out[0] is a and out[2] is c
+    assert abs(out[1].end_t - 8.2) < 0.05
+    assert abs(out[1].points[-1].x - 0.375) < 0.01 and out[1].points[-1].t == out[1].end_t
+
+
+def test_rim_needs_two_shots_that_agree():
+    from shottracer.autoshot import snap_to_rim
+    a, b = _arc_path(2.0), _arc_path(7.0, overshoot=0.5)
+    assert snap_to_rim([b]) == [b]
+    far = _arc_path(13.0, rim=(0.7, 0.3))
+    assert snap_to_rim([b, far])[0] is b                 # the two ends disagree: no rim known
+
+
+def test_shot_that_never_reaches_the_rim_spot_is_left_alone():
+    from shottracer.autoshot import snap_to_rim
+    a, c = _arc_path(2.0), _arc_path(13.0)
+    other = _arc_path(7.0, rim=(0.8, 0.6), overshoot=0.3)
+    assert snap_to_rim([a, other, c])[1] is other

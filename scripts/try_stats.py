@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from shottracer.autoshot import shot_stats, trace_shot  # noqa: E402
+from shottracer.autoshot import shot_stats, snap_to_rim, trace_shot  # noqa: E402
 from shottracer.ball_model import FrameDets, scan, yolo_model  # noqa: E402
 from shottracer.draw import draw_shots  # noqa: E402
 from shottracer.path import ClipShots, ShotEntry  # noqa: E402
@@ -40,8 +40,9 @@ def main():
         frames = scan(info, yolo_model())
     pose = yolo_pose_model()
     entries = []
-    for i, fl in enumerate(pick_shots(link_flights(frames))):
-        path = trace_shot(info, fl)
+    flights = pick_shots(link_flights(frames))
+    paths = snap_to_rim([trace_shot(info, fl) for fl in flights])
+    for i, (fl, path) in enumerate(zip(flights, paths)):
         st = shot_stats(info, fl, path, pose, frames)
         entries.append(ShotEntry(path, True, st))
         print(f"shot {i + 1} ({path.start_t:.2f}–{path.end_t:.2f}s):", label(st) if st else "no stats")
